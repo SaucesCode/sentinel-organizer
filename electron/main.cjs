@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsPromises = require('fs').promises;
@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const os = require('os');
 
 let mainWindow = null;
+let appTray = null;
+let isQuitting = false;
 
 // Enforce single-instance lock to prevent concurrent ledger/file race conditions
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -13,10 +15,7 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showMainWindow();
   });
 }
 
@@ -40,7 +39,17 @@ function getExcludedFoldersFile() {
   return path.join(getUserDataPath(), 'excluded_folders.json');
 }
 
+function getRecipesFile() {
+  return path.join(getUserDataPath(), 'folder_recipes.json');
+}
+
+function getSettingsFile() {
+  return path.join(getUserDataPath(), 'app_settings.json');
+}
+
 const QUARANTINE_DIR_NAME = '_Quarantined_Duplicates';
+const CLEANUP_QUARANTINE_DIR_NAME = '_Quarantined_Cleanup';
+const PROFILES_SCHEMA_VERSION = 2;
 const DUPLICATE_SCAN_MAX_DEPTH = 12;
 const PARTIAL_HASH_CHUNK = 64 * 1024;
 const LEDGER_FLUSH_INTERVAL = 25;
@@ -187,6 +196,9 @@ const BUILTIN_PROFILES = [
       { id: 'gen-screen', name: 'Screenshots', type: 'regex', pattern: 'screenshot|screen|scrn|capture|snip', targetFolder: 'Screenshots', enabled: true },
       { id: 'gen-backup', name: 'Backups', type: 'regex', pattern: 'backup|bak|snapshot|archive', targetFolder: 'Backups', enabled: true },
       { id: 'gen-temp', name: 'Temporary Files', type: 'regex', pattern: 'temp|tmp|draft|wip|scratch', targetFolder: 'Temporary', enabled: true },
+      { id: 'gen-src-code', name: 'GitHub & Code Hosts', type: 'source', pattern: 'github.com, gitlab.com, bitbucket.org', targetFolder: 'Developer/Downloads', enabled: true },
+      { id: 'gen-src-design', name: 'Figma & Canva Assets', type: 'source', pattern: 'figma.com, canva.com, dribbble.com, behance.net', targetFolder: 'Design/Downloads', enabled: true },
+      { id: 'gen-src-mail', name: 'Email Attachments', type: 'source', pattern: 'mail.google.com, outlook.live.com, outlook.office.com, mail.yahoo.com', targetFolder: 'Documents/Email Attachments', enabled: true },
       { id: 'gen-pdf', name: 'PDF Documents', type: 'extension', pattern: '.pdf', targetFolder: 'Documents/PDF', enabled: true },
       { id: 'gen-word', name: 'Word Documents', type: 'extension', pattern: '.doc,.docx', targetFolder: 'Documents/Word', enabled: true },
       { id: 'gen-excel', name: 'Spreadsheets', type: 'extension', pattern: '.xlsx,.xls,.csv', targetFolder: 'Documents/Spreadsheets', enabled: true },
@@ -206,6 +218,7 @@ const BUILTIN_PROFILES = [
     description: 'Separates source code, web components, configuration, dependencies, and logs',
     isBuiltin: true,
     rules: [
+      { id: 'dev-src-git', name: 'GitHub & Package Hosts', type: 'source', pattern: 'github.com, gitlab.com, npmjs.com, pypi.org', targetFolder: 'packages/downloads', enabled: true },
       { id: 'dev-src', name: 'Backend Code', type: 'extension', pattern: '.py,.go,.rs,.java,.cpp,.c,.cs,.rb,.php', targetFolder: 'src/backend', enabled: true },
       { id: 'dev-ui', name: 'Frontend & Web', type: 'extension', pattern: '.ts,.tsx,.js,.jsx,.vue,.svelte,.html,.css,.scss', targetFolder: 'src/frontend', enabled: true },
       { id: 'dev-cfg', name: 'Configs & Environment', type: 'extension', pattern: '.json,.yaml,.yml,.toml,.xml,.ini,.conf', targetFolder: 'config', enabled: true },
@@ -222,6 +235,7 @@ const BUILTIN_PROFILES = [
     description: 'High-res photography, raw camera formats, video footage, audio stems, and design assets',
     isBuiltin: true,
     rules: [
+      { id: 'med-src-design', name: 'Design & Stock Downloads', type: 'source', pattern: 'figma.com, canva.com, unsplash.com, pexels.com, shutterstock.com', targetFolder: 'Design/Downloads', enabled: true },
       { id: 'med-raw', name: 'RAW Photography', type: 'extension', pattern: '.raw,.cr2,.nef,.arw,.dng,.orf', targetFolder: 'Footage/RAW', enabled: true },
       { id: 'med-video', name: 'Video Footage', type: 'extension', pattern: '.mp4,.mov,.mkv,.avi,.m4v,.prproj,.drp', targetFolder: 'Footage/Video', enabled: true },
       { id: 'med-audio', name: 'Audio Stems & Sound', type: 'extension', pattern: '.wav,.aif,.aiff,.flac,.mp3,.mid', targetFolder: 'Audio/Stems', enabled: true },
@@ -238,6 +252,7 @@ const BUILTIN_PROFILES = [
     rules: [
       { id: 'off-inv', name: 'Invoices & Receipts', type: 'regex', pattern: 'invoice|receipt|bill|statement|tax|payslip', targetFolder: 'Financial/Invoices', enabled: true },
       { id: 'off-legal', name: 'Contracts & Agreements', type: 'regex', pattern: 'contract|agreement|nda|terms|policy', targetFolder: 'Legal/Contracts', enabled: true },
+      { id: 'off-src-mail', name: 'Email & Cloud Attachments', type: 'source', pattern: 'mail.google.com, outlook.live.com, outlook.office.com, drive.google.com, dropbox.com', targetFolder: 'Inbox/Attachments', enabled: true },
       { id: 'off-sheet', name: 'Spreadsheets', type: 'extension', pattern: '.xlsx,.xls,.csv,.tsv', targetFolder: 'Spreadsheets', enabled: true },
       { id: 'off-pdf', name: 'PDF Reports', type: 'extension', pattern: '.pdf', targetFolder: 'Reports/PDF', enabled: true },
       { id: 'off-word', name: 'Word Documents', type: 'extension', pattern: '.docx,.doc', targetFolder: 'Documents/Word', enabled: true },
@@ -251,6 +266,7 @@ const BUILTIN_PROFILES = [
     isBuiltin: true,
     rules: [
       { id: 'clean-snip', name: 'Screenshots', type: 'regex', pattern: 'screenshot|screen|scrn|capture|snip', targetFolder: 'Screenshots', enabled: true },
+      { id: 'clean-src-shared', name: 'Chat & Email Downloads', type: 'source', pattern: 'discord.com, slack.com, mail.google.com, teams.microsoft.com', targetFolder: 'Shared Downloads', enabled: true },
       { id: 'clean-inst', name: 'Software Installers', type: 'extension', pattern: '.exe,.msi,.dmg,.pkg,.apk', targetFolder: 'Installers', enabled: true },
       { id: 'clean-zip', name: 'Downloaded Archives', type: 'extension', pattern: '.zip,.rar,.tar,.gz,.7z', targetFolder: 'Archives', enabled: true },
       { id: 'clean-draft', name: 'Drafts & Scratch', type: 'regex', pattern: 'draft|wip|temp|tmp|scratch', targetFolder: 'Drafts', enabled: true },
@@ -316,7 +332,8 @@ function getProtectedConfig() {
     '.git', '.svn', '.hg', '.ssh',
     '$recycle.bin', 'system volume information',
     'node_modules',
-    QUARANTINE_DIR_NAME.toLowerCase()
+    QUARANTINE_DIR_NAME.toLowerCase(),
+    CLEANUP_QUARANTINE_DIR_NAME.toLowerCase()
   ]);
 
   const forbiddenBasenames = new Set([
@@ -352,7 +369,7 @@ function isAppSelfPath(testPath) {
   return false;
 }
 
-function isProtectedSystemPath(testPath) {
+function isProtectedSystemPath(testPath, options = {}) {
   if (isUncOrInvalidPath(testPath)) return true;
   if (isAppSelfPath(testPath)) return true;
 
@@ -360,6 +377,7 @@ function isProtectedSystemPath(testPath) {
   if (/^[a-z]:\\?$/i.test(normalized)) return true;
 
   const { systemPaths, exactProtectedPaths, forbiddenSegments, forbiddenBasenames } = getProtectedConfig();
+  const allowQuarantine = Boolean(options && options.allowQuarantine);
 
   if (exactProtectedPaths.has(normalized)) return true;
 
@@ -372,7 +390,14 @@ function isProtectedSystemPath(testPath) {
   // Check every path segment so subpaths inside .git, node_modules, etc. cannot bypass protection
   const segments = normalized.split(/[\\/]+/).filter(Boolean);
   for (let i = 0; i < segments.length; i++) {
-    if (forbiddenSegments.has(segments[i])) return true;
+    const seg = segments[i];
+    if (
+      allowQuarantine &&
+      (seg === QUARANTINE_DIR_NAME.toLowerCase() || seg === CLEANUP_QUARANTINE_DIR_NAME.toLowerCase())
+    ) {
+      continue;
+    }
+    if (forbiddenSegments.has(seg)) return true;
   }
 
   const base = segments.length > 0 ? segments[segments.length - 1] : '';
@@ -750,13 +775,38 @@ function loadProfilesData() {
     if (fs.existsSync(file)) {
       const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
       if (Array.isArray(data.profiles) && data.profiles.length > 0) {
+        // Non-destructive one-time upgrade: append new built-in download-source rules without touching user edits
+        if ((data.schemaVersion || 1) < PROFILES_SCHEMA_VERSION) {
+          let changed = false;
+          const builtinById = new Map(BUILTIN_PROFILES.map(bp => [bp.id, bp]));
+          for (const profile of data.profiles) {
+            const bp = builtinById.get(profile.id);
+            if (!bp || !Array.isArray(profile.rules)) continue;
+            const existingIds = new Set(profile.rules.map(r => r.id));
+            const newSourceRules = bp.rules.filter(r => r.type === 'source' && !existingIds.has(r.id));
+            if (newSourceRules.length > 0) {
+              // Insert after regex rules and before extension rules
+              const firstExtIdx = profile.rules.findIndex(r => r.type === 'extension');
+              if (firstExtIdx >= 0) {
+                profile.rules.splice(firstExtIdx, 0, ...newSourceRules.map(r => ({ ...r })));
+              } else {
+                profile.rules.push(...newSourceRules.map(r => ({ ...r })));
+              }
+              changed = true;
+            }
+          }
+          data.schemaVersion = PROFILES_SCHEMA_VERSION;
+          if (changed || !data.schemaVersion) {
+            saveProfilesData(data);
+          }
+        }
         return data;
       }
     }
   } catch (err) {
     console.error('Error reading profiles:', err);
   }
-  const initial = { profiles: BUILTIN_PROFILES, activeProfileId: 'general' };
+  const initial = { schemaVersion: PROFILES_SCHEMA_VERSION, profiles: BUILTIN_PROFILES, activeProfileId: 'general' };
   saveProfilesData(initial);
   return initial;
 }
@@ -780,6 +830,7 @@ function saveProfilesData(data) {
     }));
     const file = getProfilesFile();
     writeJsonAtomic(file, {
+      schemaVersion: PROFILES_SCHEMA_VERSION,
       profiles: sanitizedProfiles,
       activeProfileId: String(data.activeProfileId || 'general')
     });
@@ -787,6 +838,101 @@ function saveProfilesData(data) {
   } catch (err) {
     console.error('Error saving profiles:', err);
     return false;
+  }
+}
+
+// ============================================================================
+// Windows NTFS Zone.Identifier Download-Origin Reader (100% Offline)
+// ============================================================================
+
+const GENERIC_CDN_SUFFIXES = [
+  'googleusercontent.com',
+  'githubusercontent.com',
+  'amazonaws.com',
+  'cloudfront.net',
+  'r2.cloudflarestorage.com',
+  'blob.core.windows.net',
+  'fbcdn.net',
+  'discordapp.net',
+  'akamaized.net',
+  'fastly.net',
+  'cdninstagram.com'
+];
+
+function normalizeDomainPattern(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  let cleaned = s.replace(/^https?:\/\//, '').replace(/^www\./, '');
+  const slashIdx = cleaned.indexOf('/');
+  if (slashIdx !== -1) cleaned = cleaned.slice(0, slashIdx);
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx !== -1) cleaned = cleaned.slice(0, colonIdx);
+  return cleaned.replace(/^\.+|\.+$/g, '');
+}
+
+function extractDomainFromUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || /^(about|blob|data|file|javascript):/i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    const host = (parsed.hostname || '').toLowerCase().replace(/^www\./, '');
+    if (!host || host === 'localhost' || host === '127.0.0.1') return '';
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+function isGenericCdnDomain(domain) {
+  if (!domain) return false;
+  return GENERIC_CDN_SUFFIXES.some(sfx => domain === sfx || domain.endsWith(`.${sfx}`));
+}
+
+async function readDownloadSourceInfo(filePath) {
+  if (process.platform !== 'win32') return null;
+  let handle = null;
+  try {
+    handle = await fsPromises.open(`${filePath}:Zone.Identifier`, 'r');
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await handle.read(buf, 0, 4096, 0);
+    if (bytesRead <= 0) return null;
+    const text = buf.toString('utf8', 0, bytesRead);
+    let hostUrl = '';
+    let referrerUrl = '';
+    for (const rawLine of text.split(/\r?\n/)) {
+      const eqIdx = rawLine.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = rawLine.slice(0, eqIdx).trim().toLowerCase();
+      const val = rawLine.slice(eqIdx + 1).trim();
+      if (key === 'hosturl' && !hostUrl) hostUrl = val;
+      else if (key === 'referrerurl' && !referrerUrl) referrerUrl = val;
+    }
+
+    const referrerDomain = extractDomainFromUrl(referrerUrl);
+    const hostDomain = extractDomainFromUrl(hostUrl);
+    const domains = [];
+    if (referrerDomain) domains.push(referrerDomain);
+    if (hostDomain && hostDomain !== referrerDomain) domains.push(hostDomain);
+    if (domains.length === 0) return null;
+
+    // Prefer the human-facing referrer domain when HostUrl is a generic storage/CDN host
+    let displayDomain = hostDomain || referrerDomain;
+    let displayUrl = hostUrl || referrerUrl;
+    if (referrerDomain && (!hostDomain || isGenericCdnDomain(hostDomain))) {
+      displayDomain = referrerDomain;
+      displayUrl = referrerUrl;
+    }
+
+    return {
+      sourceDomain: displayDomain,
+      sourceUrl: displayUrl,
+      domains
+    };
+  } catch {
+    return null;
+  } finally {
+    if (handle) await handle.close().catch(() => {});
   }
 }
 
@@ -881,6 +1027,7 @@ function isSafeRegexPattern(pattern) {
 
 function compileRules(rules) {
   const regexRules = [];
+  const sourceRules = [];
   const extRules = [];
 
   for (const rule of Array.isArray(rules) ? rules : []) {
@@ -919,6 +1066,19 @@ function compileRules(rules) {
           });
         } catch {}
       }
+    } else if (rule.type === 'source') {
+      const domainPatterns = pattern
+        .split(/[|,]/)
+        .map(normalizeDomainPattern)
+        .filter(Boolean);
+      if (domainPatterns.length > 0) {
+        sourceRules.push({
+          ruleName: rule.name,
+          ruleId: rule.id,
+          targetFolder: safeTarget,
+          domainPatterns
+        });
+      }
     } else if (rule.type === 'extension') {
       const singleExts = new Set();
       const compoundExts = [];
@@ -944,10 +1104,10 @@ function compileRules(rules) {
     }
   }
 
-  return { __compiled: true, regexRules, extRules };
+  return { __compiled: true, regexRules, sourceRules, extRules };
 }
 
-function evaluateFileCategory(filename, rulesOrCompiled) {
+function evaluateFileCategory(filename, rulesOrCompiled, sourceInfo = null) {
   const compiled = (rulesOrCompiled && rulesOrCompiled.__compiled)
     ? rulesOrCompiled
     : compileRules(rulesOrCompiled);
@@ -982,6 +1142,20 @@ function evaluateFileCategory(filename, rulesOrCompiled) {
         }
       } else if (r.compiledRegex && (r.compiledRegex.test(baseName) || r.compiledRegex.test(filename))) {
         return { targetFolder: r.targetFolder, ruleName: r.ruleName, ruleId: r.ruleId };
+      }
+    }
+  }
+
+  if (compiled.sourceRules && compiled.sourceRules.length > 0 && sourceInfo && Array.isArray(sourceInfo.domains) && sourceInfo.domains.length > 0) {
+    for (const r of compiled.sourceRules) {
+      for (let i = 0; i < sourceInfo.domains.length; i++) {
+        const d = sourceInfo.domains[i];
+        for (let j = 0; j < r.domainPatterns.length; j++) {
+          const pat = r.domainPatterns[j];
+          if (d === pat || d.endsWith(`.${pat}`)) {
+            return { targetFolder: r.targetFolder, ruleName: r.ruleName, ruleId: r.ruleId };
+          }
+        }
       }
     }
   }
@@ -1065,9 +1239,148 @@ function createWindow() {
     });
   }
 
+  let trayHintShown = false;
+  mainWindow.on('close', (event) => {
+    const settings = loadAppSettings();
+    if (!isQuitting && settings.minimizeToTray && activeWatchers.size > 0) {
+      event.preventDefault();
+      mainWindow.hide();
+      ensureAppTray();
+      if (!trayHintShown && Notification.isSupported()) {
+        trayHintShown = true;
+        try {
+          new Notification({
+            title: 'SentinelFS is still watching',
+            body: `Monitoring ${activeWatchers.size} folder${activeWatchers.size === 1 ? '' : 's'} in the system tray. Click the tray icon anytime to reopen.`
+          }).show();
+        } catch {}
+      }
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function showMainWindow(targetTab = null) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+  }
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (targetTab) {
+      mainWindow.webContents.send('app:navigate-tab', targetTab);
+    }
+  }
+}
+
+function createTrayIconImage() {
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const inCorner = (x === 0 || x === size - 1) && (y === 0 || y === size - 1);
+      if (inCorner) {
+        buf[idx] = 0; buf[idx + 1] = 0; buf[idx + 2] = 0; buf[idx + 3] = 0;
+        continue;
+      }
+      // Clean SentinelFS blue rounded badge with white drawer lines
+      const isTopBar = y === 5 && x >= 3 && x <= 12;
+      const isHandle = y === 10 && x >= 5 && x <= 10;
+      const isBorder = x === 1 || x === size - 2 || y === 1 || y === size - 2;
+      if (isTopBar || isHandle) {
+        buf[idx] = 255; buf[idx + 1] = 255; buf[idx + 2] = 255; buf[idx + 3] = 255;
+      } else if (isBorder) {
+        buf[idx] = 29; buf[idx + 1] = 78; buf[idx + 2] = 216; buf[idx + 3] = 255;
+      } else {
+        buf[idx] = 37; buf[idx + 1] = 99; buf[idx + 2] = 235; buf[idx + 3] = 255;
+      }
+    }
+  }
+  return nativeImage.createFromBuffer(buf, { width: size, height: size });
+}
+
+function updateTrayMenu() {
+  if (!appTray) return;
+  const watched = Array.from(activeWatchers.values());
+  const totalMoved = watched.reduce((acc, w) => acc + w.filesProcessed, 0);
+  appTray.setToolTip(
+    watched.length > 0
+      ? `SentinelFS — Watching ${watched.length} folder${watched.length === 1 ? '' : 's'} (${totalMoved} moved)`
+      : 'SentinelFS — File Organizer'
+  );
+
+  const template = [
+    { label: 'Open SentinelFS', click: () => showMainWindow() },
+    { type: 'separator' },
+    {
+      label: watched.length > 0
+        ? `Watching ${watched.length} folder${watched.length === 1 ? '' : 's'} (${totalMoved} moved)`
+        : 'Auto-Watch idle',
+      enabled: false
+    }
+  ];
+
+  for (const w of watched) {
+    const folderLabel = path.basename(w.dirPath) || w.dirPath;
+    template.push({
+      label: `Stop watching "${folderLabel}"`,
+      click: () => {
+        stopSentinelWatcherForDir(w.dirPath);
+        broadcastSentinelEvent({
+          type: 'STOPPED',
+          watchedDir: w.dirPath,
+          timestamp: new Date().toISOString()
+        });
+      }
+    });
+  }
+
+  if (watched.length > 1) {
+    template.push({
+      label: 'Stop all watchers',
+      click: () => {
+        stopAllSentinelWatchers();
+        broadcastSentinelEvent({
+          type: 'STOPPED',
+          timestamp: new Date().toISOString()
+        });
+      }
+    });
+  }
+
+  template.push(
+    { type: 'separator' },
+    { label: 'View History & Undo', click: () => showMainWindow('ledger') },
+    {
+      label: 'Quit SentinelFS',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  );
+
+  appTray.setContextMenu(Menu.buildFromTemplate(template));
+}
+
+function ensureAppTray() {
+  if (appTray) {
+    updateTrayMenu();
+    return;
+  }
+  try {
+    appTray = new Tray(createTrayIconImage());
+    appTray.on('click', () => showMainWindow());
+    appTray.on('double-click', () => showMainWindow());
+    updateTrayMenu();
+  } catch (err) {
+    console.warn('Could not initialize system tray:', err);
+  }
 }
 
 app.whenReady().then(() => {
@@ -1100,14 +1413,20 @@ app.whenReady().then(() => {
   }
 
   createWindow();
+  ensureAppTray();
+  restoreAutoWatchRecipes().catch(() => {});
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else showMainWindow();
   });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  const settings = loadAppSettings();
+  if (process.platform !== 'darwin' && (!settings.minimizeToTray || activeWatchers.size === 0 || isQuitting)) {
+    app.quit();
+  }
 });
 
 // ============================================================================
@@ -1497,8 +1816,9 @@ ipcMain.handle('fs:scan-directory', async (event, dirPath, optionsOrRules, legac
 
   const compiledRules = compileRules(rules);
 
-  // Bounded parallel lstat for 3-5x faster large-folder scans
+  // Bounded parallel lstat + NTFS Zone.Identifier origin lookup for 3-5x faster large-folder scans
   const statResults = new Array(filePaths.length).fill(null);
+  const sourceResults = new Array(filePaths.length).fill(null);
   let nextStatIdx = 0;
   const statWorkers = Math.min(SCAN_LSTAT_CONCURRENCY, Math.max(1, filePaths.length));
   await Promise.all(
@@ -1510,6 +1830,7 @@ ipcMain.handle('fs:scan-directory', async (event, dirPath, optionsOrRules, legac
           const st = await fsPromises.lstat(fp);
           if (!st.isSymbolicLink() && st.isFile()) {
             statResults[idx] = st;
+            sourceResults[idx] = await readDownloadSourceInfo(fp);
           }
         } catch (err) {
           console.warn(`Error reading ${fp}:`, err);
@@ -1526,11 +1847,12 @@ ipcMain.handle('fs:scan-directory', async (event, dirPath, optionsOrRules, legac
     const stats = statResults[i];
     if (!stats) continue;
     const fullPath = filePaths[i];
+    const sourceInfo = sourceResults[i];
     try {
       totalBytes += stats.size;
       const filename = path.basename(fullPath);
 
-      const categoryInfo = evaluateFileCategory(filename, compiledRules);
+      const categoryInfo = evaluateFileCategory(filename, compiledRules, sourceInfo);
       const rawEffectiveMs = resolveEffectiveTimestamp(filename, stats, dateSource);
       const effectiveMs = Number.isFinite(rawEffectiveMs) ? rawEffectiveMs : nowMs;
       const rawProposedFolder = computeTargetFolder({
@@ -1585,7 +1907,8 @@ ipcMain.handle('fs:scan-directory', async (event, dirPath, optionsOrRules, legac
         isNested,
         dateGroup,
         alreadyOrganized,
-        status
+        status,
+        ...(sourceInfo ? { sourceDomain: sourceInfo.sourceDomain, sourceUrl: sourceInfo.sourceUrl } : {})
       });
     } catch (err) {
       console.warn(`Error processing ${fullPath}:`, err);
@@ -1833,7 +2156,7 @@ ipcMain.handle('fs:undo-session', async (event, sessionId) => {
 
   for (const record of recordsToRevert) {
     try {
-      if (isProtectedSystemPath(record.finalPath) || isProtectedSystemPath(record.originalPath)) {
+      if (isProtectedSystemPath(record.finalPath, { allowQuarantine: true }) || isProtectedSystemPath(record.originalPath)) {
         failureCount++;
         pendingUpdates.set(record.fileId, { error: 'Blocked restore involving protected path.' });
         continue;
@@ -1900,7 +2223,7 @@ ipcMain.handle('fs:undo-single-file', async (event, payload) => {
     throw new Error('Cannot restore a file that failed to move.');
   }
 
-  if (isProtectedSystemPath(record.finalPath) || isProtectedSystemPath(record.originalPath)) {
+  if (isProtectedSystemPath(record.finalPath, { allowQuarantine: true }) || isProtectedSystemPath(record.originalPath)) {
     throw new Error('Blocked restore involving protected path.');
   }
 
@@ -2316,23 +2639,182 @@ ipcMain.handle('shell:open-path', async (event, targetPath) => {
 });
 
 // ============================================================================
-// Autonomous Live Sentinel Watcher
+// Per-Folder Recipes & App Settings Persistence
 // ============================================================================
 
-let sentinelWatcher = null;
-const sentinelTimers = new Map();
-const sentinelState = {
-  isWatching: false,
-  watchedDir: null,
-  destinationDir: null,
-  organizeByChronology: false,
-  filesProcessed: 0,
-  lastEventTime: null
-};
+function loadAppSettings() {
+  try {
+    const file = getSettingsFile();
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      return {
+        minimizeToTray: parsed?.minimizeToTray !== false
+      };
+    }
+  } catch (err) {
+    console.warn('Error reading app settings:', err);
+  }
+  return { minimizeToTray: true };
+}
+
+function saveAppSettings(partial) {
+  const current = loadAppSettings();
+  const next = {
+    minimizeToTray: typeof partial?.minimizeToTray === 'boolean' ? partial.minimizeToTray : current.minimizeToTray
+  };
+  writeJsonAtomic(getSettingsFile(), next);
+  return next;
+}
+
+function loadRecipes() {
+  try {
+    const file = getRecipesFile();
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      if (Array.isArray(parsed)) {
+        return parsed.filter(r => r && typeof r.dirPath === 'string' && !isUncOrInvalidPath(r.dirPath));
+      }
+    }
+  } catch (err) {
+    console.warn('Error reading folder recipes:', err);
+  }
+  return [];
+}
+
+function saveRecipes(recipes) {
+  writeJsonAtomic(getRecipesFile(), recipes);
+  return recipes;
+}
+
+ipcMain.handle('settings:get', async (event) => {
+  assertTrustedSender(event);
+  return loadAppSettings();
+});
+
+ipcMain.handle('settings:save', async (event, settings) => {
+  assertTrustedSender(event);
+  return saveAppSettings(settings || {});
+});
+
+ipcMain.handle('recipes:get', async (event) => {
+  assertTrustedSender(event);
+  return loadRecipes();
+});
+
+ipcMain.handle('recipes:save', async (event, recipe) => {
+  assertTrustedSender(event);
+  if (!recipe || isUncOrInvalidPath(recipe.dirPath)) {
+    throw new Error('Invalid folder path for recipe.');
+  }
+  const resolvedDir = path.resolve(recipe.dirPath);
+  if (isProtectedSystemPath(resolvedDir)) {
+    throw new Error('Protected system folders cannot store recipes.');
+  }
+  const resolvedDest = recipe.destinationDir && !isUncOrInvalidPath(recipe.destinationDir)
+    ? path.resolve(recipe.destinationDir)
+    : '';
+  const normalized = {
+    dirPath: resolvedDir,
+    profileId: String(recipe.profileId || 'general'),
+    dateStrategy: String(recipe.dateStrategy || 'category-year-month'),
+    dateSource: String(recipe.dateSource || 'created'),
+    includeSubfolders: recipe.includeSubfolders !== false,
+    destinationDir: resolvedDest,
+    autoWatch: !!recipe.autoWatch,
+    updatedAt: new Date().toISOString()
+  };
+  const existing = loadRecipes().filter(r => r.dirPath.toLowerCase() !== resolvedDir.toLowerCase());
+  const next = [normalized, ...existing];
+  return saveRecipes(next);
+});
+
+ipcMain.handle('recipes:delete', async (event, dirPath) => {
+  assertTrustedSender(event);
+  if (!dirPath || isUncOrInvalidPath(dirPath)) return loadRecipes();
+  const targetLower = path.resolve(dirPath).toLowerCase();
+  const next = loadRecipes().filter(r => r.dirPath.toLowerCase() !== targetLower);
+  return saveRecipes(next);
+});
+
+// ============================================================================
+// Autonomous Multi-Folder Live Sentinel Watcher & Tray Notifications
+// ============================================================================
+
+const activeWatchers = new Map();
+const pendingNotifications = new Map(); // dirKey -> { folderName, count, timer }
 
 const IGNORED_WATCH_EXTENSIONS = new Set([
   '.tmp', '.crdownload', '.part', '.download', '.swp', '.lock', '.partial', '.aria2'
 ]);
+
+function broadcastSentinelEvent(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('sentinel:event', payload);
+  }
+  updateTrayMenu();
+}
+
+function getSentinelStatusSnapshot() {
+  const watchedFolders = [];
+  let totalProcessed = 0;
+  let latestEventTime = undefined;
+
+  for (const entry of activeWatchers.values()) {
+    totalProcessed += entry.filesProcessed;
+    if (entry.lastEventTime && (!latestEventTime || entry.lastEventTime > latestEventTime)) {
+      latestEventTime = entry.lastEventTime;
+    }
+    watchedFolders.push({
+      dirPath: entry.dirPath,
+      destinationDir: entry.destinationDir,
+      profileId: entry.profileId,
+      profileName: entry.profileName,
+      dateStrategy: entry.dateStrategy,
+      dateSource: entry.dateSource,
+      filesProcessed: entry.filesProcessed,
+      lastEventTime: entry.lastEventTime
+    });
+  }
+
+  const first = watchedFolders[0] || null;
+  return {
+    isWatching: watchedFolders.length > 0,
+    watchedDir: first ? first.dirPath : null,
+    destinationDir: first ? first.destinationDir : null,
+    filesProcessed: totalProcessed,
+    lastEventTime: latestEventTime,
+    watchedFolders,
+    minimizeToTray: loadAppSettings().minimizeToTray
+  };
+}
+
+function queueTrayNotification(dirPath, filename) {
+  if (!Notification.isSupported()) return;
+  const windowHidden = !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized();
+  if (!windowHidden) return;
+
+  const key = path.resolve(dirPath).toLowerCase();
+  const folderName = path.basename(dirPath) || dirPath;
+  const prev = pendingNotifications.get(key);
+  if (prev) {
+    clearTimeout(prev.timer);
+    prev.count += 1;
+    prev.lastFile = filename;
+  }
+  const bucket = prev || { folderName, count: 1, lastFile: filename, timer: null };
+  bucket.timer = setTimeout(() => {
+    pendingNotifications.delete(key);
+    try {
+      const body = bucket.count === 1
+        ? `Moved "${bucket.lastFile}" in ${bucket.folderName}. Click to view or undo.`
+        : `Organized ${bucket.count} files in ${bucket.folderName}. Click to view or undo.`;
+      const notif = new Notification({ title: 'SentinelFS Auto-Watch', body });
+      notif.on('click', () => showMainWindow('ledger'));
+      notif.show();
+    } catch {}
+  }, 1800);
+  pendingNotifications.set(key, bucket);
+}
 
 // Waits until a file's size & mtime stabilize across two consecutive checks and it can be opened,
 // preventing partial moves of active downloads while still allowing legitimate 0-byte files.
@@ -2363,34 +2845,55 @@ async function checkFileReady(filePath, maxTries = 6, delayMs = 800) {
   return false;
 }
 
-function stopSentinelWatcherInternal() {
-  if (sentinelWatcher) {
-    try { sentinelWatcher.close(); } catch {}
-    sentinelWatcher = null;
-  }
-  for (const timer of sentinelTimers.values()) {
+function stopSentinelWatcherForDir(dirPath) {
+  if (!dirPath) return;
+  const key = path.resolve(dirPath).toLowerCase();
+  const entry = activeWatchers.get(key);
+  if (!entry) return;
+  try { entry.watcher.close(); } catch {}
+  for (const timer of entry.timers.values()) {
     clearTimeout(timer);
   }
-  sentinelTimers.clear();
+  entry.timers.clear();
+  activeWatchers.delete(key);
+  updateTrayMenu();
+}
 
-  sentinelState.isWatching = false;
-  sentinelState.watchedDir = null;
-  sentinelState.destinationDir = null;
+function stopAllSentinelWatchers() {
+  for (const entry of activeWatchers.values()) {
+    try { entry.watcher.close(); } catch {}
+    for (const timer of entry.timers.values()) {
+      clearTimeout(timer);
+    }
+    entry.timers.clear();
+  }
+  activeWatchers.clear();
+  for (const bucket of pendingNotifications.values()) {
+    clearTimeout(bucket.timer);
+  }
+  pendingNotifications.clear();
+  updateTrayMenu();
 }
 
 app.on('before-quit', () => {
-  stopSentinelWatcherInternal();
+  isQuitting = true;
+  stopAllSentinelWatchers();
+  if (appTray) {
+    try { appTray.destroy(); } catch {}
+    appTray = null;
+  }
 });
 
-async function processIncomingFile(rawFilename) {
-  if (!sentinelState.isWatching || !sentinelState.watchedDir) return;
-  if (activeOrganizeDir && (isSamePath(activeOrganizeDir, sentinelState.watchedDir) || isPathInside(activeOrganizeDir, sentinelState.watchedDir))) {
+async function processIncomingFile(watcherKey, rawFilename) {
+  const entry = activeWatchers.get(watcherKey);
+  if (!entry) return;
+  if (activeOrganizeDir && (isSamePath(activeOrganizeDir, entry.dirPath) || isPathInside(activeOrganizeDir, entry.dirPath))) {
     return;
   }
   const filename = path.basename(String(rawFilename || ''));
   if (!filename) return;
 
-  const watchedDir = path.resolve(sentinelState.watchedDir);
+  const watchedDir = entry.dirPath;
   const fullPath = path.join(watchedDir, filename);
 
   if (!fs.existsSync(fullPath)) return;
@@ -2407,27 +2910,34 @@ async function processIncomingFile(rawFilename) {
 
     const isReady = await checkFileReady(fullPath, 6, 800);
     if (!isReady || !fs.existsSync(fullPath)) return;
+    if (!activeWatchers.has(watcherKey)) return;
 
-    // Re-stat after stability wait so size and timestamps reflect the finished file
+    // Re-stat after stability wait so size, timestamps, and Zone.Identifier reflect the finished download
     const finalStats = await fsPromises.lstat(fullPath);
     if (finalStats.isSymbolicLink() || !finalStats.isFile()) return;
 
     const pData = loadProfilesData();
-    const active = pData.profiles.find(p => p.id === pData.activeProfileId) || pData.profiles[0];
-    const categoryInfo = evaluateFileCategory(filename, active.rules);
+    const targetProfile =
+      pData.profiles.find(p => p.id === entry.profileId) ||
+      pData.profiles.find(p => p.id === pData.activeProfileId) ||
+      pData.profiles[0];
+    entry.profileName = targetProfile.name;
+
+    const sourceInfo = await readDownloadSourceInfo(fullPath);
+    const categoryInfo = evaluateFileCategory(filename, targetProfile.rules, sourceInfo);
 
     let baseTarget = watchedDir;
-    if (sentinelState.destinationDir) {
+    if (entry.destinationDir) {
       const excludedLowerSet = new Set(loadExcludedFolders().map(p => p.toLowerCase()));
-      baseTarget = await assertValidDestinationDir(sentinelState.destinationDir, excludedLowerSet);
+      baseTarget = await assertValidDestinationDir(entry.destinationDir, excludedLowerSet);
     }
 
-    const effectiveMs = resolveEffectiveTimestamp(filename, finalStats, sentinelState.dateSource || 'created');
+    const effectiveMs = resolveEffectiveTimestamp(filename, finalStats, entry.dateSource || 'created');
     const rawProposed = computeTargetFolder({
       filename,
       categoryFolder: categoryInfo.targetFolder,
       modifiedMs: effectiveMs,
-      strategy: sentinelState.dateStrategy || (sentinelState.organizeByChronology ? 'category-date' : 'category-only')
+      strategy: entry.dateStrategy || (entry.organizeByChronology ? 'category-date' : 'category-only')
     });
     const proposedFolder = sanitizeRelativeSubfolder(rawProposed);
 
@@ -2462,41 +2972,39 @@ async function processIncomingFile(rawFilename) {
       totalProcessed: 1,
       movedCount: 1,
       errorCount: 0,
-      profileName: `Sentinel Live Watch (${active.name})`,
+      profileName: `Auto-Watch (${targetProfile.name})`,
       status: 'COMPLETED',
       records: [record]
     };
 
     await upsertLedgerSession(sessionData);
 
-    sentinelState.filesProcessed++;
-    sentinelState.lastEventTime = new Date().toISOString();
+    entry.filesProcessed++;
+    entry.lastEventTime = new Date().toISOString();
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('sentinel:event', {
-        type: 'ORGANIZED',
-        file: filename,
-        sourcePath: fullPath,
-        targetPath: safeDest,
-        category: proposedFolder || categoryInfo.targetFolder,
-        timestamp: new Date().toISOString()
-      });
-    }
+    queueTrayNotification(watchedDir, filename);
+    broadcastSentinelEvent({
+      type: 'ORGANIZED',
+      watchedDir,
+      file: filename,
+      sourcePath: fullPath,
+      targetPath: safeDest,
+      category: proposedFolder || categoryInfo.targetFolder,
+      timestamp: entry.lastEventTime
+    });
   } catch (err) {
     console.error('Sentinel auto-move error for', filename, err);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('sentinel:event', {
-        type: 'ERROR',
-        file: filename,
-        message: err.message,
-        timestamp: new Date().toISOString()
-      });
-    }
+    broadcastSentinelEvent({
+      type: 'ERROR',
+      watchedDir,
+      file: filename,
+      message: err.message,
+      timestamp: new Date().toISOString()
+    });
   }
 }
 
-ipcMain.handle('sentinel:start-watch', async (event, dirPath, options = {}) => {
-  assertTrustedSender(event);
+async function startWatcherForDir(dirPath, options = {}) {
   if (isUncOrInvalidPath(dirPath) || !fs.existsSync(dirPath)) {
     throw new Error('Directory to watch does not exist');
   }
@@ -2515,76 +3023,444 @@ ipcMain.handle('sentinel:start-watch', async (event, dirPath, options = {}) => {
     ? await assertValidDestinationDir(options.destinationDir, excludedLowerSet)
     : null;
 
-  stopSentinelWatcherInternal();
+  const resolvedDir = path.resolve(dirPath);
+  const key = resolvedDir.toLowerCase();
 
-  sentinelState.isWatching = true;
-  sentinelState.watchedDir = path.resolve(dirPath);
-  sentinelState.destinationDir = validatedDest;
-  sentinelState.dateStrategy = options.dateStrategy || null;
-  sentinelState.dateSource = options.dateSource || 'created';
-  sentinelState.organizeByChronology = !!options.organizeByChronology;
-  sentinelState.filesProcessed = 0;
-  sentinelState.lastEventTime = new Date().toISOString();
+  // Replace existing watcher on the same folder cleanly without disturbing other watched folders
+  stopSentinelWatcherForDir(resolvedDir);
 
-  sentinelWatcher = fs.watch(sentinelState.watchedDir, { recursive: false }, (_eventType, filename) => {
+  const pData = loadProfilesData();
+  const profileId = options.profileId || pData.activeProfileId || 'general';
+  const matchedProfile = pData.profiles.find(p => p.id === profileId) || pData.profiles[0];
+
+  const entry = {
+    dirPath: resolvedDir,
+    destinationDir: validatedDest,
+    profileId: matchedProfile.id,
+    profileName: matchedProfile.name,
+    dateStrategy: options.dateStrategy || (options.organizeByChronology ? 'category-date' : 'category-year-month'),
+    dateSource: options.dateSource || 'created',
+    organizeByChronology: !!options.organizeByChronology,
+    filesProcessed: 0,
+    lastEventTime: new Date().toISOString(),
+    timers: new Map(),
+    watcher: null
+  };
+
+  entry.watcher = fs.watch(resolvedDir, { recursive: false }, (_eventType, filename) => {
     if (!filename) return;
-    if (activeOrganizeDir && (isSamePath(activeOrganizeDir, sentinelState.watchedDir) || isPathInside(activeOrganizeDir, sentinelState.watchedDir))) {
+    if (activeOrganizeDir && (isSamePath(activeOrganizeDir, resolvedDir) || isPathInside(activeOrganizeDir, resolvedDir))) {
       return;
     }
-    // Ignore subdirectory events so only top-level incoming files are auto-routed
     if (filename.includes(path.sep) || filename.includes('/')) return;
 
-    if (sentinelTimers.has(filename)) {
-      clearTimeout(sentinelTimers.get(filename));
+    if (entry.timers.has(filename)) {
+      clearTimeout(entry.timers.get(filename));
     }
 
     const timer = setTimeout(() => {
-      sentinelTimers.delete(filename);
-      processIncomingFile(filename);
+      entry.timers.delete(filename);
+      processIncomingFile(key, filename);
     }, 1500);
 
-    sentinelTimers.set(filename, timer);
+    entry.timers.set(filename, timer);
   });
 
-  sentinelWatcher.on('error', (err) => {
+  entry.watcher.on('error', (err) => {
     console.error('Sentinel watcher error:', err);
-    stopSentinelWatcherInternal();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('sentinel:event', {
-        type: 'ERROR',
-        file: 'Auto-Watch',
-        message: `Folder monitoring stopped: ${err.message}`,
-        timestamp: new Date().toISOString()
-      });
-    }
-  });
-
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('sentinel:event', {
-      type: 'STARTED',
-      sourcePath: sentinelState.watchedDir,
+    stopSentinelWatcherForDir(resolvedDir);
+    broadcastSentinelEvent({
+      type: 'ERROR',
+      watchedDir: resolvedDir,
+      file: path.basename(resolvedDir) || 'Auto-Watch',
+      message: `Folder monitoring stopped: ${err.message}`,
       timestamp: new Date().toISOString()
     });
-  }
+  });
 
-  return { success: true, watchedDir: sentinelState.watchedDir };
+  activeWatchers.set(key, entry);
+  ensureAppTray();
+  broadcastSentinelEvent({
+    type: 'STARTED',
+    watchedDir: resolvedDir,
+    sourcePath: resolvedDir,
+    timestamp: new Date().toISOString()
+  });
+
+  return entry;
+}
+
+async function restoreAutoWatchRecipes() {
+  const recipes = loadRecipes();
+  for (const r of recipes) {
+    if (!r.autoWatch) continue;
+    try {
+      await startWatcherForDir(r.dirPath, {
+        destinationDir: r.destinationDir || undefined,
+        profileId: r.profileId,
+        dateStrategy: r.dateStrategy,
+        dateSource: r.dateSource
+      });
+    } catch (err) {
+      console.warn(`Skipped auto-watch restore for ${r.dirPath}:`, err.message);
+    }
+  }
+}
+
+ipcMain.handle('sentinel:start-watch', async (event, dirPath, options = {}) => {
+  assertTrustedSender(event);
+  const entry = await startWatcherForDir(dirPath, options);
+  // If a recipe exists for this folder, keep its autoWatch flag in sync
+  const recipes = loadRecipes();
+  const idx = recipes.findIndex(r => r.dirPath.toLowerCase() === entry.dirPath.toLowerCase());
+  if (idx >= 0 && !recipes[idx].autoWatch) {
+    recipes[idx] = { ...recipes[idx], autoWatch: true, updatedAt: new Date().toISOString() };
+    saveRecipes(recipes);
+  }
+  const snap = getSentinelStatusSnapshot();
+  return { success: true, watchedDir: entry.dirPath, watchedFolders: snap.watchedFolders };
 });
 
-ipcMain.handle('sentinel:stop-watch', async (event) => {
+ipcMain.handle('sentinel:stop-watch', async (event, dirPath = null) => {
   assertTrustedSender(event);
-  stopSentinelWatcherInternal();
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('sentinel:event', {
+  if (dirPath && !isUncOrInvalidPath(dirPath)) {
+    const resolved = path.resolve(dirPath);
+    stopSentinelWatcherForDir(resolved);
+    const recipes = loadRecipes();
+    const idx = recipes.findIndex(r => r.dirPath.toLowerCase() === resolved.toLowerCase());
+    if (idx >= 0 && recipes[idx].autoWatch) {
+      recipes[idx] = { ...recipes[idx], autoWatch: false, updatedAt: new Date().toISOString() };
+      saveRecipes(recipes);
+    }
+    broadcastSentinelEvent({
+      type: 'STOPPED',
+      watchedDir: resolved,
+      timestamp: new Date().toISOString()
+    });
+  } else {
+    stopAllSentinelWatchers();
+    const recipes = loadRecipes();
+    let changed = false;
+    for (let i = 0; i < recipes.length; i++) {
+      if (recipes[i].autoWatch) {
+        recipes[i] = { ...recipes[i], autoWatch: false, updatedAt: new Date().toISOString() };
+        changed = true;
+      }
+    }
+    if (changed) saveRecipes(recipes);
+    broadcastSentinelEvent({
       type: 'STOPPED',
       timestamp: new Date().toISOString()
     });
   }
-  return { success: true };
+  const snap = getSentinelStatusSnapshot();
+  return { success: true, watchedFolders: snap.watchedFolders };
 });
 
 ipcMain.handle('sentinel:get-status', async (event) => {
   assertTrustedSender(event);
-  return { ...sentinelState };
+  return getSentinelStatusSnapshot();
+});
+
+// ============================================================================
+// Downloads Dead-Weight Sweeper (Already-Extracted Archives & Stale Installers)
+// ============================================================================
+
+const ARCHIVE_COMPOUND_EXTS = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst'];
+const ARCHIVE_SINGLE_EXTS = new Set(['.zip', '.rar', '.7z', '.tar', '.tgz', '.gz', '.bz2', '.xz']);
+const INSTALLER_EXTS = new Set(['.exe', '.msi', '.msix', '.appx', '.dmg', '.pkg', '.deb', '.appimage']);
+const PORTABLE_APP_COMPANION_EXTS = new Set(['.dll', '.pak', '.asar', '.pyd', '.winmd']);
+
+function getArchiveStem(filename) {
+  const lower = filename.toLowerCase();
+  for (const ext of ARCHIVE_COMPOUND_EXTS) {
+    if (lower.endsWith(ext) && filename.length > ext.length) {
+      return filename.slice(0, -ext.length);
+    }
+  }
+  const ext = path.extname(lower);
+  if (ARCHIVE_SINGLE_EXTS.has(ext) && filename.length > ext.length) {
+    return filename.slice(0, -ext.length);
+  }
+  return null;
+}
+
+ipcMain.handle('fs:scan-clutter', async (event, dirPath, options = {}) => {
+  assertTrustedSender(event);
+  if (isUncOrInvalidPath(dirPath) || !fs.existsSync(dirPath)) {
+    throw new Error('Directory path does not exist or is invalid.');
+  }
+  if (isProtectedSystemPath(dirPath)) {
+    throw new Error('This system or application folder is protected.');
+  }
+  const rootStat = await fsPromises.lstat(dirPath);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error('Symbolic links and non-directory paths cannot be scanned.');
+  }
+
+  const excludedLowerSet = new Set(loadExcludedFolders().map(p => p.toLowerCase()));
+  if (isPathExcluded(dirPath, excludedLowerSet)) {
+    throw new Error('This folder is currently in your Excluded / Protected Folders list.');
+  }
+
+  const minInstallerAgeDays = Number.isFinite(Number(options?.minInstallerAgeDays))
+    ? Math.max(0, Number(options.minInstallerAgeDays))
+    : 30;
+  const resolvedRoot = path.resolve(dirPath);
+  const items = [];
+  const dirEntryCountCache = new Map();
+  const scanMeta = { truncatedDirsCount: 0 };
+  const nowMs = Date.now();
+  const MAX_DEPTH = 8;
+
+  async function countRealItems(folderPath) {
+    const key = folderPath.toLowerCase();
+    if (dirEntryCountCache.has(key)) return dirEntryCountCache.get(key);
+    try {
+      const subEntries = await fsPromises.readdir(folderPath, { withFileTypes: true });
+      const count = subEntries.filter(e => !e.name.startsWith('.') && e.name.toLowerCase() !== 'desktop.ini' && e.name.toLowerCase() !== 'thumbs.db').length;
+      dirEntryCountCache.set(key, count);
+      return count;
+    } catch {
+      dirEntryCountCache.set(key, 0);
+      return 0;
+    }
+  }
+
+  const stack = [{ currDir: resolvedRoot, depth: 0 }];
+  while (stack.length > 0) {
+    const { currDir, depth } = stack.pop();
+    let entries;
+    try {
+      entries = await fsPromises.readdir(currDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    const siblingDirMap = new Map();
+    let hasPortableAppCompanions = false;
+    let hasResources = false;
+    let hasLocales = false;
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const lower = entry.name.toLowerCase();
+      if (entry.isDirectory()) {
+        if (lower === QUARANTINE_DIR_NAME.toLowerCase() || lower === CLEANUP_QUARANTINE_DIR_NAME.toLowerCase()) continue;
+        siblingDirMap.set(lower, entry.name);
+        if (lower === 'resources') hasResources = true;
+        if (lower === 'locales') hasLocales = true;
+      } else if (entry.isFile()) {
+        const ext = path.extname(lower);
+        if (PORTABLE_APP_COMPANION_EXTS.has(ext) || lower === 'unins000.dat') {
+          hasPortableAppCompanions = true;
+        }
+      }
+    }
+
+    const isPortableAppDir = hasPortableAppCompanions || (hasResources && hasLocales);
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = path.join(currDir, entry.name);
+      if (isProtectedSystemPath(fullPath)) continue;
+
+      if (entry.isDirectory()) {
+        const lower = entry.name.toLowerCase();
+        if (lower === QUARANTINE_DIR_NAME.toLowerCase() || lower === CLEANUP_QUARANTINE_DIR_NAME.toLowerCase()) continue;
+        if (depth >= MAX_DEPTH) {
+          scanMeta.truncatedDirsCount++;
+          continue;
+        }
+        const prot = await detectProtectedSubfolder(fullPath, excludedLowerSet);
+        if (prot.protected) continue;
+        stack.push({ currDir: fullPath, depth: depth + 1 });
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+
+      const archiveStem = getArchiveStem(entry.name);
+      const ext = path.extname(entry.name).toLowerCase();
+      const isInstaller = INSTALLER_EXTS.has(ext) && !isPortableAppDir;
+
+      if (!archiveStem && !isInstaller) continue;
+
+      let stats;
+      try {
+        stats = await fsPromises.lstat(fullPath);
+        if (stats.isSymbolicLink() || !stats.isFile()) continue;
+      } catch {
+        continue;
+      }
+
+      const birthValid = (stats.birthtimeMs && stats.birthtimeMs > 0) ? stats.birthtimeMs : stats.mtimeMs;
+      const freshestMs = Math.max(birthValid, stats.mtimeMs || 0);
+      const ageDays = Math.max(0, Math.floor((nowMs - freshestMs) / (1000 * 60 * 60 * 24)));
+
+      if (archiveStem) {
+        // Match exact stem or stem without trailing duplicate copy suffix like " (1)"
+        const normalizedStem = archiveStem.trim().toLowerCase();
+        const strippedStem = normalizedStem.replace(/\s*\(\d+\)$/, '').trim();
+        const matchedFolderName =
+          siblingDirMap.get(normalizedStem) ||
+          (strippedStem && strippedStem !== normalizedStem ? siblingDirMap.get(strippedStem) : undefined);
+
+        if (matchedFolderName) {
+          const matchedPath = path.join(currDir, matchedFolderName);
+          const itemCount = await countRealItems(matchedPath);
+          if (itemCount > 0) {
+            items.push({
+              id: crypto.randomUUID(),
+              kind: 'extracted-archive',
+              name: entry.name,
+              path: fullPath,
+              sizeBytes: stats.size,
+              modifiedIso: safeIsoDate(stats.mtimeMs, nowMs),
+              ageDays,
+              reason: `Extracted folder "${matchedFolderName}\\" already exists (${itemCount} ${itemCount === 1 ? 'item' : 'items'})`,
+              matchedFolderName,
+              matchedFolderItems: itemCount
+            });
+          }
+        }
+      } else if (isInstaller && ageDays >= minInstallerAgeDays) {
+        items.push({
+          id: crypto.randomUUID(),
+          kind: 'stale-installer',
+          name: entry.name,
+          path: fullPath,
+          sizeBytes: stats.size,
+          modifiedIso: safeIsoDate(stats.mtimeMs, nowMs),
+          ageDays,
+          reason: ageDays === 0 ? 'Installer downloaded today' : `Unused installer · ${ageDays} ${ageDays === 1 ? 'day' : 'days'} old`
+        });
+      }
+    }
+  }
+
+  items.sort((a, b) => b.sizeBytes - a.sizeBytes);
+
+  let totalReclaimableBytes = 0;
+  let extractedArchiveCount = 0;
+  let staleInstallerCount = 0;
+  for (const item of items) {
+    totalReclaimableBytes += item.sizeBytes;
+    if (item.kind === 'extracted-archive') extractedArchiveCount++;
+    else staleInstallerCount++;
+  }
+
+  return {
+    scannedRoot: resolvedRoot,
+    minInstallerAgeDays,
+    items,
+    totalReclaimableBytes,
+    extractedArchiveCount,
+    staleInstallerCount,
+    truncatedDirsCount: scanMeta.truncatedDirsCount
+  };
+});
+
+ipcMain.handle('fs:quarantine-clutter', async (event, payload) => {
+  assertTrustedSender(event);
+  const { filesToQuarantine, targetDir } = payload || {};
+  if (!targetDir || isUncOrInvalidPath(targetDir) || isProtectedSystemPath(targetDir) || !Array.isArray(filesToQuarantine) || filesToQuarantine.length === 0) {
+    throw new Error('Invalid cleanup quarantine request');
+  }
+
+  const resolvedTargetDir = path.resolve(targetDir);
+  const excludedLowerSet = new Set(loadExcludedFolders().map(p => p.toLowerCase()));
+  if (isPathExcluded(resolvedTargetDir, excludedLowerSet)) {
+    throw new Error('Target directory is in your Excluded / Protected Folders list.');
+  }
+  const quarantineDir = path.join(resolvedTargetDir, CLEANUP_QUARANTINE_DIR_NAME);
+  await fsPromises.mkdir(quarantineDir, { recursive: true });
+
+  const sessionId = newSessionId();
+  const startTimestamp = new Date().toISOString();
+  const records = [];
+  const results = [];
+  let movedCount = 0;
+  let errorCount = 0;
+  let unflushedCount = 0;
+  const batchContext = { counters: new Map(), createdDirs: new Set([quarantineDir.toLowerCase()]) };
+
+  const buildSnapshot = (status) => ({
+    sessionId,
+    timestampIso: startTimestamp,
+    completedAtIso: new Date().toISOString(),
+    sourceDirectory: resolvedTargetDir,
+    totalProcessed: filesToQuarantine.length,
+    movedCount,
+    errorCount,
+    profileName: 'Clutter Sweeper Quarantine',
+    status,
+    records: records.slice()
+  });
+
+  for (const filePath of filesToQuarantine) {
+    try {
+      if (!filePath || isUncOrInvalidPath(filePath)) continue;
+      const resolvedFile = path.resolve(filePath);
+      if (!isPathInside(resolvedTargetDir, resolvedFile) || isProtectedSystemPath(resolvedFile) || isPathExcluded(resolvedFile, excludedLowerSet)) {
+        results.push({ path: filePath, status: 'SKIPPED', error: 'Protected or out-of-scope file skipped' });
+        continue;
+      }
+      if (!fs.existsSync(resolvedFile)) {
+        results.push({ path: filePath, status: 'SKIPPED', error: 'File no longer exists' });
+        continue;
+      }
+      const stats = await fsPromises.lstat(resolvedFile);
+      if (stats.isSymbolicLink() || !stats.isFile()) {
+        results.push({ path: filePath, status: 'SKIPPED', error: 'Symbolic links skipped' });
+        continue;
+      }
+
+      const filename = path.basename(resolvedFile);
+      const desiredDest = path.join(quarantineDir, filename);
+      const safeDest = await moveFileSafely(resolvedFile, desiredDest, 'cleanup', batchContext);
+      const finalName = path.basename(safeDest);
+
+      records.push({
+        fileId: crypto.randomUUID(),
+        originalName: filename,
+        targetName: finalName,
+        originalPath: resolvedFile,
+        finalPath: safeDest,
+        sizeBytes: stats.size,
+        category: CLEANUP_QUARANTINE_DIR_NAME,
+        movedAtIso: new Date().toISOString(),
+        status: 'SUCCESS'
+      });
+      results.push({ path: resolvedFile, status: 'QUARANTINED', dest: safeDest });
+      movedCount++;
+      unflushedCount++;
+    } catch (err) {
+      errorCount++;
+      records.push({
+        fileId: crypto.randomUUID(),
+        originalName: path.basename(String(filePath || 'unknown')),
+        originalPath: String(filePath || ''),
+        status: 'FAILED',
+        error: err.message
+      });
+      results.push({ path: filePath, status: 'ERROR', error: err.message });
+      unflushedCount++;
+    }
+
+    if (unflushedCount >= LEDGER_FLUSH_INTERVAL) {
+      unflushedCount = 0;
+      await upsertLedgerSession(buildSnapshot('IN_PROGRESS'));
+    }
+  }
+
+  if (records.length > 0) {
+    await upsertLedgerSession(
+      buildSnapshot(errorCount === 0 ? 'COMPLETED' : 'COMPLETED_WITH_WARNINGS')
+    );
+  }
+
+  return { quarantineDir, results, sessionId };
 });
 
 // ============================================================================

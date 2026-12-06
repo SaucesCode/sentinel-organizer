@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Sun, Moon, Radio } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Sun, Moon, Radio, Folder, X } from 'lucide-react';
 import { OrganizeView } from './components/OrganizeView';
 import { DuplicateHunterView } from './components/DuplicateHunterView';
 import { AuditLedgerView } from './components/AuditLedgerView';
@@ -10,7 +10,7 @@ type TabId = 'organize' | 'duplicates' | 'ledger' | 'profiles';
 
 const NAV_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'organize', label: 'Organize' },
-  { id: 'duplicates', label: 'Duplicates' },
+  { id: 'duplicates', label: 'Cleanup' },
   { id: 'ledger', label: 'History' },
   { id: 'profiles', label: 'Rules' },
 ];
@@ -54,6 +54,26 @@ export const App: React.FC = () => {
   const [activeProfileId, setActiveProfileId] = useState<string>('general');
   const [organizeRefreshKey, setOrganizeRefreshKey] = useState<number>(0);
   const [watchStatus, setWatchStatus] = useState<SentinelWatchStatus | null>(null);
+  const [showWatchMenu, setShowWatchMenu] = useState<boolean>(false);
+  const watchMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showWatchMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (watchMenuRef.current && !watchMenuRef.current.contains(e.target as Node)) {
+        setShowWatchMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowWatchMenu(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showWatchMenu]);
 
   useEffect(() => {
     const init = async () => {
@@ -80,13 +100,22 @@ export const App: React.FC = () => {
     init();
 
     let unEvent: (() => void) | undefined;
+    let unNav: (() => void) | undefined;
     if (window.sentinelAPI?.onSentinelEvent) {
       unEvent = window.sentinelAPI.onSentinelEvent(() => {
         window.sentinelAPI?.getSentinelStatus?.().then(setWatchStatus).catch(() => {});
       });
     }
+    if (window.sentinelAPI?.onNavigateTab) {
+      unNav = window.sentinelAPI.onNavigateTab((tab) => {
+        if (tab === 'organize' || tab === 'duplicates' || tab === 'ledger' || tab === 'profiles') {
+          setActiveTab(tab);
+        }
+      });
+    }
     return () => {
       if (unEvent) unEvent();
+      if (unNav) unNav();
     };
   }, []);
 
@@ -133,6 +162,19 @@ export const App: React.FC = () => {
     name: 'General Purpose',
     description: '',
     rules: []
+  };
+
+  const watchedFolders = watchStatus?.watchedFolders || [];
+
+  const handleStopWatchedFolder = async (dirPath?: string) => {
+    try {
+      await window.sentinelAPI?.stopSentinelWatch?.(dirPath);
+      const updated = await window.sentinelAPI?.getSentinelStatus?.();
+      if (updated) {
+        setWatchStatus(updated);
+        if (!updated.isWatching) setShowWatchMenu(false);
+      }
+    } catch {}
   };
 
   return (
@@ -187,21 +229,87 @@ export const App: React.FC = () => {
           </nav>
         </div>
 
-        {/* Right: Quiet Live Watch Indicator (only when active) + Theme Icon */}
+        {/* Right: Quiet Live Watch Popover (only when active) + Theme Icon */}
         <div className="flex items-center gap-2 app-no-drag shrink-0">
           {watchStatus?.isWatching && (
-            <button
-              onClick={() => setActiveTab('organize')}
-              title={`Auto-Watch active on ${watchStatus.watchedDir || ''} (${watchStatus.filesProcessed} moved)`}
-              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 transition-colors ${
-                isDarkMode
-                  ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
-                  : 'bg-emerald-600/10 text-emerald-800 hover:bg-emerald-600/15'
-              }`}
-            >
-              <Radio className="h-3 w-3 animate-pulse" />
-              <span className="tabular-nums">Watching · {watchStatus.filesProcessed}</span>
-            </button>
+            <div className="relative" ref={watchMenuRef}>
+              <button
+                onClick={() => setShowWatchMenu(v => !v)}
+                title="View active Auto-Watch folders"
+                className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 transition-colors ${
+                  isDarkMode
+                    ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'bg-emerald-600/10 text-emerald-800 hover:bg-emerald-600/15'
+                }`}
+              >
+                <Radio className="h-3 w-3 animate-pulse" />
+                <span className="tabular-nums">
+                  {watchedFolders.length > 1
+                    ? `Watching ${watchedFolders.length} · ${watchStatus.filesProcessed}`
+                    : `Watching · ${watchStatus.filesProcessed}`}
+                </span>
+              </button>
+
+              {showWatchMenu && (
+                <div className={`absolute right-0 top-full mt-1.5 w-[310px] rounded-[8px] border shadow-xl z-50 p-2.5 space-y-2 ${
+                  isDarkMode
+                    ? 'bg-[#1a1d24] border-[#2d313b] text-[#eceef2]'
+                    : 'bg-white border-[#e2e2dd] text-[#171717]'
+                }`}>
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[12px] font-semibold">Active Auto-Watch</span>
+                    {watchedFolders.length > 1 && (
+                      <button
+                        onClick={() => handleStopWatchedFolder()}
+                        className="text-[11px] text-rose-600 dark:text-rose-400 hover:underline font-medium"
+                      >
+                        Stop all
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1 max-h-56 overflow-y-auto">
+                    {watchedFolders.map(w => {
+                      const label = w.dirPath.split(/[/\\]/).filter(Boolean).pop() || w.dirPath;
+                      return (
+                        <div
+                          key={w.dirPath}
+                          className={`px-2 py-1.5 rounded-[6px] flex items-center justify-between gap-2 text-[12px] ${
+                            isDarkMode ? 'bg-white/[0.04]' : 'bg-[#f7f7f6]'
+                          }`}
+                        >
+                          <button
+                            onClick={() => {
+                              handleSelectDirectory(w.dirPath);
+                              setActiveTab('organize');
+                              setShowWatchMenu(false);
+                            }}
+                            title={w.dirPath}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                          >
+                            <Folder className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="font-medium truncate">{label}</div>
+                              <div className={`text-[10.5px] truncate ${isDarkMode ? 'text-[#8b919e]' : 'text-[#6b6b67]'}`}>
+                                {w.profileName} · {w.filesProcessed} moved
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            onClick={() => handleStopWatchedFolder(w.dirPath)}
+                            title={`Stop watching ${label}`}
+                            className={`p-1 rounded-[4px] shrink-0 ${
+                              isDarkMode ? 'text-[#8b919e] hover:text-rose-400 hover:bg-white/[0.06]' : 'text-[#6b6b67] hover:text-rose-600 hover:bg-black/[0.05]'
+                            }`}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           <button

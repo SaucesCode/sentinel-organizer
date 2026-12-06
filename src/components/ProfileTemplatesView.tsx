@@ -30,10 +30,11 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
   const [showAddRule, setShowAddRule] = useState<boolean>(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [ruleName, setRuleName] = useState<string>('');
-  const [ruleType, setRuleType] = useState<'extension' | 'regex'>('extension');
+  const [ruleType, setRuleType] = useState<'extension' | 'regex' | 'source'>('extension');
   const [rulePattern, setRulePattern] = useState<string>('');
   const [ruleTarget, setRuleTarget] = useState<string>('');
   const [testFilename, setTestFilename] = useState<string>('');
+  const [testSourceDomain, setTestSourceDomain] = useState<string>('');
 
   useEffect(() => {
     if (!showNewTemplateModal) return;
@@ -252,6 +253,29 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
     }
 
     for (const rule of currentProfile.rules) {
+      if (!rule.enabled || rule.type !== 'source') continue;
+      const cleanDomain = testSourceDomain
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/^www\./, '')
+        .split('/')[0]
+        .split(':')[0]
+        .replace(/^\.+|\.+$/g, '');
+      if (!cleanDomain) continue;
+      const domainPatterns = rule.pattern
+        .toLowerCase()
+        .split(/[|,]/)
+        .map(s => s.trim().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].split(':')[0].replace(/^\.+|\.+$/g, ''))
+        .filter(Boolean);
+      for (const dp of domainPatterns) {
+        if (cleanDomain === dp || cleanDomain.endsWith(`.${dp}`)) {
+          return { ruleId: rule.id, ruleName: rule.name, targetFolder: rule.targetFolder };
+        }
+      }
+    }
+
+    for (const rule of currentProfile.rules) {
       if (!rule.enabled || rule.type !== 'extension') continue;
       const parts = rule.pattern.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
       for (const p of parts) {
@@ -266,7 +290,7 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
 
     const cleanExt = (ext ? ext.slice(1).replace(/[^a-z0-9]/gi, '').toUpperCase() : '') || 'NO_EXT';
     return { ruleId: 'fallback', ruleName: 'Extension fallback', targetFolder: `Unsorted\\${cleanExt}` };
-  }, [testFilename, currentProfile]);
+  }, [testFilename, testSourceDomain, currentProfile]);
 
   const borderSoft = isDarkMode ? 'border-[#24272f]' : 'border-[#e8e8e5]';
   const surfaceSub = isDarkMode ? 'bg-[#121418]' : 'bg-[#fafaf9]';
@@ -297,7 +321,7 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
             Sorting rules
           </h1>
           <span className={`text-[12px] truncate ${textMuted}`}>
-            Match files by filename pattern or extension
+            Match files by filename pattern, download source URL, or extension
           </span>
         </div>
 
@@ -458,7 +482,14 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
               value={testFilename}
               onChange={(e) => setTestFilename(e.target.value)}
               placeholder="e.g. invoice_2026.pdf or release.tar.gz"
-              className={`h-7 w-64 border rounded-[6px] px-2.5 text-[12px] font-mono focus:outline-none ${inputStyle}`}
+              className={`h-7 w-56 border rounded-[6px] px-2.5 text-[12px] font-mono focus:outline-none ${inputStyle}`}
+            />
+            <input
+              type="text"
+              value={testSourceDomain}
+              onChange={(e) => setTestSourceDomain(e.target.value)}
+              placeholder="from domain (optional, e.g. github.com)"
+              className={`h-7 w-56 border rounded-[6px] px-2.5 text-[12px] font-mono focus:outline-none ${inputStyle}`}
             />
             {testMatch && (
               <div className="flex items-center gap-2 min-w-0 text-[12px]">
@@ -490,15 +521,22 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
                 />
                 <select
                   value={ruleType}
-                  onChange={(e) => setRuleType(e.target.value as 'extension' | 'regex')}
+                  onChange={(e) => setRuleType(e.target.value as 'extension' | 'regex' | 'source')}
                   className={`h-8 border rounded-[6px] px-2.5 text-[12px] focus:outline-none ${inputStyle}`}
                 >
                   <option value="extension">File extensions (.ext)</option>
                   <option value="regex">Filename pattern / regex</option>
+                  <option value="source">Download source (domain)</option>
                 </select>
                 <input
                   type="text"
-                  placeholder="Pattern (.cr2, .nef or invoice|receipt)"
+                  placeholder={
+                    ruleType === 'source'
+                      ? 'Domains (github.com, figma.com)'
+                      : ruleType === 'regex'
+                        ? 'Keywords or regex (invoice|receipt)'
+                        : 'Extensions (.cr2, .nef, .tar.gz)'
+                  }
                   value={rulePattern}
                   onChange={(e) => setRulePattern(e.target.value)}
                   className={`h-8 border rounded-[6px] px-2.5 text-[12px] font-mono focus:outline-none ${inputStyle}`}
@@ -565,9 +603,11 @@ export const ProfileTemplatesView: React.FC<ProfileTemplatesViewProps> = ({
                       <td className={`py-2.5 px-3 font-medium ${textPrimary}`}>{rule.name}</td>
                       <td className="py-2.5 px-3">
                         <span className={`px-2 py-0.5 rounded-[5px] text-[11px] font-medium ${
-                          isDarkMode ? 'bg-white/[0.06] text-[#a1a7b3]' : 'bg-black/[0.05] text-[#52524e]'
+                          rule.type === 'source'
+                            ? isDarkMode ? 'bg-blue-500/15 text-blue-300' : 'bg-blue-50 text-blue-700'
+                            : isDarkMode ? 'bg-white/[0.06] text-[#a1a7b3]' : 'bg-black/[0.05] text-[#52524e]'
                         }`}>
-                          {rule.type === 'extension' ? 'Extension' : 'Pattern'}
+                          {rule.type === 'extension' ? 'Extension' : rule.type === 'source' ? 'Source URL' : 'Pattern'}
                         </span>
                       </td>
                       <td className="py-2.5 px-3">

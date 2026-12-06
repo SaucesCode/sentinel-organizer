@@ -6,6 +6,11 @@ A native desktop file organizer and SHA-256 duplicate finder built with **Electr
 
 ## Key Features
 
+- **Download Source Routing (Windows NTFS `Zone.Identifier`)**
+  - Automatically reads Windows NTFS download-origin metadata (**100% offline, no browser extension**) to route files by *where they came from* — e.g. `github.com` → `Developer/Downloads`, `figma.com`/`canva.com` → `Design/Downloads`, `mail.google.com`/`outlook.*` → `Documents/Email Attachments` — with customizable `Source URL` rules and a live filename + domain tester.
+- **Per-Folder Saved Recipes & Multi-Folder System Tray Auto-Watch**
+  - Save each folder's own profile, structure, date source, and destination as a reusable **Recipe** that auto-applies whenever you switch folders.
+  - Monitor **multiple folders simultaneously** in the Windows System Tray with batched notifications and 1-click Undo in History.
 - **Flexible Folder Structure Strategies**
   - **Category Only:** `Documents/`, `Images/`, `Archives/`, etc.
   - **Category + Month (`YYYY-MM - Month`):** `Documents/2026-11 - November/`
@@ -20,9 +25,9 @@ A native desktop file organizer and SHA-256 duplicate finder built with **Electr
   - Switch folders via the integrated **Folder Switcher** (`Downloads`, `Desktop`, `Documents`, `Pictures`, Recent Folders, or drag-and-drop), sort preview columns (`File`, `Destination`, `Date`, `Size`), toggle `List` / `Folders` views, and reveal any file in Windows File Explorer.
 - **Re-Organize Subfolders & Auto-Clean Empty Folders**
   - Toggle **Include subfolders** inside the collapsible **Options** drawer to switch between Category-based and Date-based folder layouts at any time; leftover empty folders are automatically pruned after organizing or undoing.
-- **2-Phase SHA-256 Duplicate Finder**
-  - **Phase 1:** Rapidly groups files by exact byte size, eliminating 99% of non-duplicates without disk-heavy hashing.
-  - **Phase 2:** Computes bounded-concurrency `SHA-256` hashes with live progress and cancel support only for size-matched candidates, allowing safe quarantine of redundant copies with 1-click restoration.
+- **Cleanup Suite: 2-Phase SHA-256 Duplicate Finder + Archives & Installers Sweeper**
+  - **Exact Duplicates:** Groups files by byte size first, then computes bounded-concurrency `SHA-256` hashes with live progress and cancel support.
+  - **Archives & Installers Sweeper:** Automatically spots already-extracted archives (e.g. `dataset.zip` sitting next to a non-empty `dataset/` folder) and unused setup installers (`.exe`, `.msi`, etc.) while shielding portable apps and coding projects. All quarantined files are logged in History for 1-click Undo.
 - **Complete Audit History & Instant Undo**
   - Every file move is logged in a local transaction ledger with virtualized browsing, JSON export, and cleanup of restored sessions. Restore a **single file** via search or revert an **entire batch session** (including cross-drive moves) back to its original paths.
 - **Customizable Routing Profiles & Background Auto-Watch**

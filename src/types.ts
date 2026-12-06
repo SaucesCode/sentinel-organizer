@@ -37,6 +37,8 @@ export interface FileCandidate {
   dateGroup?: string;
   alreadyOrganized?: boolean;
   status?: FileCandidateStatus;
+  sourceDomain?: string;
+  sourceUrl?: string;
 }
 
 export interface ScanOptions {
@@ -70,7 +72,7 @@ export interface ScanResult {
 export interface OrganizeRule {
   id: string;
   name: string;
-  type: 'regex' | 'extension';
+  type: 'regex' | 'extension' | 'source';
   pattern: string;
   targetFolder: string;
   enabled: boolean;
@@ -147,22 +149,72 @@ export interface ProgressData {
   percentage: number;
 }
 
+export interface FolderRecipe {
+  dirPath: string;
+  profileId: string;
+  dateStrategy: DateStrategy;
+  dateSource: DateSource;
+  includeSubfolders: boolean;
+  destinationDir: string;
+  autoWatch: boolean;
+  updatedAt: string;
+}
+
+export interface WatchedFolderInfo {
+  dirPath: string;
+  destinationDir: string | null;
+  profileId: string;
+  profileName: string;
+  dateStrategy: DateStrategy;
+  dateSource: DateSource;
+  filesProcessed: number;
+  lastEventTime?: string;
+}
+
 export interface SentinelWatchStatus {
   isWatching: boolean;
   watchedDir: string | null;
   destinationDir: string | null;
   filesProcessed: number;
   lastEventTime?: string;
+  watchedFolders?: WatchedFolderInfo[];
+  minimizeToTray?: boolean;
 }
 
 export interface SentinelWatchEvent {
   type: 'ORGANIZED' | 'ERROR' | 'STARTED' | 'STOPPED';
+  watchedDir?: string;
   file?: string;
   sourcePath?: string;
   targetPath?: string;
   category?: string;
   message?: string;
   timestamp: string;
+}
+
+export type ClutterKind = 'extracted-archive' | 'stale-installer';
+
+export interface ClutterItem {
+  id: string;
+  kind: ClutterKind;
+  name: string;
+  path: string;
+  sizeBytes: number;
+  modifiedIso: string;
+  ageDays: number;
+  reason: string;
+  matchedFolderName?: string;
+  matchedFolderItems?: number;
+}
+
+export interface ClutterScanResult {
+  scannedRoot: string;
+  minInstallerAgeDays: number;
+  items: ClutterItem[];
+  totalReclaimableBytes: number;
+  extractedArchiveCount: number;
+  staleInstallerCount: number;
+  truncatedDirsCount?: number;
 }
 
 export interface EmptyFolderItem {
@@ -210,11 +262,21 @@ declare global {
       onProgress: (callback: (data: ProgressData) => void) => () => void;
       openPathInExplorer: (targetPath: string) => Promise<boolean>;
       setWindowTheme?: (isDark: boolean) => Promise<boolean>;
-      // Live Sentinel Watcher
-      startSentinelWatch: (dirPath: string, options?: { destinationDir?: string; organizeByChronology?: boolean; dateStrategy?: DateStrategy; dateSource?: DateSource }) => Promise<{ success: boolean; watchedDir: string }>;
-      stopSentinelWatch: () => Promise<{ success: boolean }>;
+      // Live Sentinel Watcher (multi-folder + system tray)
+      startSentinelWatch: (dirPath: string, options?: { destinationDir?: string; organizeByChronology?: boolean; dateStrategy?: DateStrategy; dateSource?: DateSource; profileId?: string }) => Promise<{ success: boolean; watchedDir: string; watchedFolders?: WatchedFolderInfo[] }>;
+      stopSentinelWatch: (dirPath?: string) => Promise<{ success: boolean; watchedFolders?: WatchedFolderInfo[] }>;
       getSentinelStatus: () => Promise<SentinelWatchStatus>;
       onSentinelEvent: (callback: (event: SentinelWatchEvent) => void) => () => void;
+      onNavigateTab?: (callback: (tab: 'organize' | 'duplicates' | 'ledger' | 'profiles') => void) => () => void;
+      // Per-Folder Saved Recipes & App Settings
+      getRecipes?: () => Promise<FolderRecipe[]>;
+      saveRecipe?: (recipe: Omit<FolderRecipe, 'updatedAt'>) => Promise<FolderRecipe[]>;
+      deleteRecipe?: (dirPath: string) => Promise<FolderRecipe[]>;
+      getAppSettings?: () => Promise<{ minimizeToTray: boolean }>;
+      saveAppSettings?: (settings: { minimizeToTray?: boolean }) => Promise<{ minimizeToTray: boolean }>;
+      // Clutter Sweeper (Extracted Archives & Stale Installers)
+      scanClutter?: (dirPath: string, options?: { minInstallerAgeDays?: number }) => Promise<ClutterScanResult>;
+      quarantineClutter?: (payload: { filesToQuarantine: string[]; targetDir: string }) => Promise<{ quarantineDir: string; results: any[]; sessionId?: string }>;
       // Empty Folder Janitor
       scanEmptyFolders: (dirPath: string) => Promise<EmptyFolderItem[]>;
       deleteEmptyFolders: (folderPaths: string[]) => Promise<{ deletedCount: number }>;

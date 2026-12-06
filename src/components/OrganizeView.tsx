@@ -5,12 +5,12 @@ import {
   FileText, FileSpreadsheet, FileImage, FileVideo, FileAudio, FileArchive, FileCode, File,
   Radio, FolderTree, List, Trash2, ChevronRight, ChevronDown,
   FolderPlus, Folder, X, ShieldCheck, Plus, SlidersHorizontal,
-  ArrowUp, ArrowDown, Clock
+  ArrowUp, ArrowDown, Clock, Globe, Bookmark
 } from 'lucide-react';
 import {
   FileCandidate, ProgressData, OrganizeSession,
   OrganizeRule, OrganizeProfile, SentinelWatchStatus, EmptyFolderItem,
-  DateStrategy, DateSource, ProtectedFolderItem, QuickFolderItem
+  DateStrategy, DateSource, ProtectedFolderItem, QuickFolderItem, FolderRecipe
 } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -113,8 +113,13 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
     isWatching: false,
     watchedDir: null,
     destinationDir: null,
-    filesProcessed: 0
+    filesProcessed: 0,
+    watchedFolders: [],
+    minimizeToTray: true
   });
+  const [recipes, setRecipes] = useState<FolderRecipe[]>([]);
+  const [minimizeToTray, setMinimizeToTray] = useState<boolean>(true);
+  const lastAppliedRecipeDirRef = useRef<string>('');
 
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
 
@@ -251,6 +256,18 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
     if (window.sentinelAPI?.getExcludedFolders) {
       window.sentinelAPI.getExcludedFolders().then(list => {
         if (Array.isArray(list)) setExcludedFolders(list);
+      }).catch(() => {});
+    }
+
+    if (window.sentinelAPI?.getRecipes) {
+      window.sentinelAPI.getRecipes().then(list => {
+        if (Array.isArray(list)) setRecipes(list);
+      }).catch(() => {});
+    }
+
+    if (window.sentinelAPI?.getAppSettings) {
+      window.sentinelAPI.getAppSettings().then(s => {
+        if (s && typeof s.minimizeToTray === 'boolean') setMinimizeToTray(s.minimizeToTray);
       }).catch(() => {});
     }
 
@@ -408,32 +425,116 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isActive]);
 
+  // Auto-apply a folder's saved recipe whenever the user switches into that folder
+  useEffect(() => {
+    if (!selectedDir) {
+      lastAppliedRecipeDirRef.current = '';
+      return;
+    }
+    const lowerDir = selectedDir.toLowerCase();
+    if (lastAppliedRecipeDirRef.current === lowerDir) return;
+    const saved = recipes.find(r => r.dirPath.toLowerCase() === lowerDir);
+    lastAppliedRecipeDirRef.current = lowerDir;
+    if (saved) {
+      if (saved.profileId && saved.profileId !== activeProfileId && profiles.some(p => p.id === saved.profileId)) {
+        onSelectProfile(saved.profileId);
+      }
+      setDateStrategy(saved.dateStrategy);
+      setDateSource(saved.dateSource);
+      setIncludeSubfolders(saved.includeSubfolders);
+      setDestinationDir(saved.destinationDir || '');
+    }
+  }, [selectedDir, recipes, profiles]);
+
   useEffect(() => {
     if (selectedDir) {
       handleScan(selectedDir, destinationDir, includeSubfolders, dateStrategy, dateSource);
     }
-  }, [selectedDir, activeRules, includeSubfolders, dateStrategy, dateSource, refreshKey]);
+  }, [selectedDir, activeRules, includeSubfolders, dateStrategy, dateSource, destinationDir, refreshKey]);
+
+  const currentFolderRecipe = useMemo(
+    () => selectedDir ? recipes.find(r => r.dirPath.toLowerCase() === selectedDir.toLowerCase()) || null : null,
+    [recipes, selectedDir]
+  );
+
+  const isCurrentDirWatched = useMemo(() => {
+    if (!selectedDir) return false;
+    const lower = selectedDir.toLowerCase();
+    if (sentinelStatus.watchedFolders && sentinelStatus.watchedFolders.length > 0) {
+      return sentinelStatus.watchedFolders.some(w => w.dirPath.toLowerCase() === lower);
+    }
+    return Boolean(sentinelStatus.isWatching && sentinelStatus.watchedDir && sentinelStatus.watchedDir.toLowerCase() === lower);
+  }, [sentinelStatus, selectedDir]);
+
+  const watchedDirLowerSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const w of sentinelStatus.watchedFolders || []) s.add(w.dirPath.toLowerCase());
+    if (sentinelStatus.isWatching && sentinelStatus.watchedDir) s.add(sentinelStatus.watchedDir.toLowerCase());
+    return s;
+  }, [sentinelStatus]);
+
+  const recipeDirLowerSet = useMemo(() => {
+    return new Set(recipes.map(r => r.dirPath.toLowerCase()));
+  }, [recipes]);
+
+  const handleSaveRecipe = async () => {
+    if (!selectedDir || !window.sentinelAPI?.saveRecipe) return;
+    try {
+      const updated = await window.sentinelAPI.saveRecipe({
+        dirPath: selectedDir,
+        profileId: activeProfileId,
+        dateStrategy,
+        dateSource,
+        includeSubfolders,
+        destinationDir,
+        autoWatch: isCurrentDirWatched
+      });
+      setRecipes(updated);
+      setStatusMessage({ type: 'success', text: `Saved recipe for ${folderDisplayName}.` });
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: err.message || 'Could not save folder recipe.' });
+    }
+  };
+
+  const handleDeleteRecipe = async () => {
+    if (!selectedDir || !window.sentinelAPI?.deleteRecipe) return;
+    try {
+      const updated = await window.sentinelAPI.deleteRecipe(selectedDir);
+      setRecipes(updated);
+      setStatusMessage({ type: 'info', text: `Removed saved recipe for ${folderDisplayName}.` });
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: err.message || 'Could not remove folder recipe.' });
+    }
+  };
+
+  const handleToggleMinimizeToTray = async (checked: boolean) => {
+    setMinimizeToTray(checked);
+    try {
+      await window.sentinelAPI?.saveAppSettings?.({ minimizeToTray: checked });
+    } catch {}
+  };
 
   const toggleSentinelWatch = async () => {
     if (!selectedDir) return;
     try {
-      if (sentinelStatus.isWatching) {
-        await window.sentinelAPI.stopSentinelWatch();
-        setSentinelStatus(prev => ({ ...prev, isWatching: false, watchedDir: null, destinationDir: null }));
-        setStatusMessage({ type: 'info', text: 'Auto-Watch stopped.' });
+      if (isCurrentDirWatched) {
+        await window.sentinelAPI.stopSentinelWatch(selectedDir);
+        const status = await window.sentinelAPI.getSentinelStatus();
+        setSentinelStatus(status);
+        setStatusMessage({ type: 'info', text: `Auto-Watch stopped for ${folderDisplayName}.` });
       } else {
         await window.sentinelAPI.startSentinelWatch(selectedDir, {
           destinationDir: destinationDir || undefined,
+          profileId: activeProfileId,
           dateStrategy,
           dateSource
         });
-        setSentinelStatus({
-          isWatching: true,
-          watchedDir: selectedDir,
-          destinationDir: destinationDir || null,
-          filesProcessed: 0,
-          lastEventTime: new Date().toISOString()
-        });
+        const status = await window.sentinelAPI.getSentinelStatus();
+        setSentinelStatus(status);
+        if (window.sentinelAPI?.getRecipes) {
+          const r = await window.sentinelAPI.getRecipes();
+          if (Array.isArray(r)) setRecipes(r);
+        }
         setStatusMessage({ type: 'success', text: `Auto-Watch active on ${folderDisplayName}` });
       }
     } catch (err: any) {
@@ -676,7 +777,8 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
           c.name.toLowerCase().includes(q) ||
           c.proposedFolder.toLowerCase().includes(q) ||
           (c.ruleName && c.ruleName.toLowerCase().includes(q)) ||
-          (c.currentSubfolder && c.currentSubfolder.toLowerCase().includes(q))
+          (c.currentSubfolder && c.currentSubfolder.toLowerCase().includes(q)) ||
+          (c.sourceDomain && c.sourceDomain.toLowerCase().includes(q))
         );
       }
       return true;
@@ -769,7 +871,7 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
     ? 'bg-[#111214] border-[#2b2f38] text-[#eceef2] placeholder-[#686e7a] focus:border-blue-500'
     : 'bg-white border-[#dfdfd9] text-[#171717] placeholder-[#969690] focus:border-blue-600';
 
-  const hasCustomOptions = sentinelStatus.isWatching || !!destinationDir || !includeSubfolders;
+  const hasCustomOptions = isCurrentDirWatched || Boolean(currentFolderRecipe) || !!destinationDir || !includeSubfolders;
 
   return (
     <div
@@ -932,6 +1034,14 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
                             <span className="flex items-center gap-2 truncate">
                               <Folder className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                               <span className="truncate">{qf.label}</span>
+                            </span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              {watchedDirLowerSet.has(qf.path.toLowerCase()) && (
+                                <Radio className="h-3 w-3 text-emerald-500" />
+                              )}
+                              {recipeDirLowerSet.has(qf.path.toLowerCase()) && (
+                                <Bookmark className="h-3 w-3 text-blue-500" />
+                              )}
                             </span>
                           </button>
                         ))}
@@ -1297,9 +1407,22 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
                                           </span>
                                         )}
                                       </div>
-                                      {c.isNested && c.currentSubfolder && (
-                                        <div className={`text-[11px] font-mono truncate leading-tight ${textMuted}`}>
-                                          from {c.currentSubfolder.replace(/\//g, '\\')}
+                                      {(c.sourceDomain || (c.isNested && c.currentSubfolder)) && (
+                                        <div className={`flex items-center gap-2 text-[11px] truncate leading-tight ${textMuted}`}>
+                                          {c.sourceDomain && (
+                                            <span
+                                              className="inline-flex items-center gap-1 text-blue-600/90 dark:text-blue-400/90 shrink-0"
+                                              title={c.sourceUrl ? `Downloaded from ${c.sourceUrl}` : `Downloaded from ${c.sourceDomain}`}
+                                            >
+                                              <Globe className="h-2.5 w-2.5 shrink-0" />
+                                              <span>{c.sourceDomain}</span>
+                                            </span>
+                                          )}
+                                          {c.isNested && c.currentSubfolder && (
+                                            <span className="font-mono truncate">
+                                              {c.sourceDomain ? '· ' : ''}from {c.currentSubfolder.replace(/\//g, '\\')}
+                                            </span>
+                                          )}
                                         </div>
                                       )}
                                     </div>
@@ -1554,7 +1677,6 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
                         <button
                           onClick={() => {
                             setDestinationDir('');
-                            handleScan(selectedDir, '');
                           }}
                           disabled={isExecuting}
                           className={`h-8 w-8 rounded-[6px] border flex items-center justify-center shrink-0 ${controlBtn}`}
@@ -1564,6 +1686,43 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
                         </button>
                       )}
                     </div>
+                  </div>
+
+                  {/* Per-Folder Saved Recipe */}
+                  <div className={`pt-2 border-t ${borderSoft}`}>
+                    {currentFolderRecipe ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-blue-600 dark:text-blue-400">
+                          <Bookmark className="h-3 w-3" />
+                          <span>Recipe saved</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={handleSaveRecipe}
+                            disabled={isExecuting}
+                            className={`h-6.5 px-2 rounded-[5px] border text-[11px] font-medium ${controlBtn}`}
+                          >
+                            Update
+                          </button>
+                          <button
+                            onClick={handleDeleteRecipe}
+                            disabled={isExecuting}
+                            className={`h-6.5 px-2 rounded-[5px] text-[11px] ${textMuted} hover:text-rose-500`}
+                          >
+                            Forget
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={handleSaveRecipe}
+                        disabled={isExecuting}
+                        className={`w-full h-8 px-2.5 rounded-[6px] border text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 ${controlBtn}`}
+                      >
+                        <Bookmark className="h-3.5 w-3.5 text-blue-500" />
+                        <span>Save recipe for this folder</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1575,7 +1734,7 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
                     onClick={toggleSentinelWatch}
                     disabled={isExecuting}
                     className={`w-full h-8.5 px-3 rounded-[6px] border text-[12px] font-medium flex items-center justify-between transition-colors disabled:opacity-50 ${
-                      sentinelStatus.isWatching
+                      isCurrentDirWatched
                         ? isDarkMode
                           ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                           : 'bg-emerald-50 border-emerald-300 text-emerald-800'
@@ -1583,13 +1742,23 @@ export const OrganizeView: React.FC<OrganizeViewProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-2">
-                      <Radio className={`h-3.5 w-3.5 ${sentinelStatus.isWatching ? 'animate-pulse' : textMuted}`} />
-                      <span>{sentinelStatus.isWatching ? 'Auto-Watch active' : 'Start Auto-Watch'}</span>
+                      <Radio className={`h-3.5 w-3.5 ${isCurrentDirWatched ? 'animate-pulse' : textMuted}`} />
+                      <span>{isCurrentDirWatched ? 'Watching this folder' : 'Watch this folder'}</span>
                     </span>
                     <span className="text-[11px] opacity-75">
-                      {sentinelStatus.isWatching ? 'Stop' : 'Off'}
+                      {isCurrentDirWatched ? 'Stop' : 'Off'}
                     </span>
                   </button>
+
+                  <label className="flex items-center justify-between py-1 px-0.5 cursor-pointer">
+                    <span className={`text-[11.5px] ${textMuted}`}>Keep watching in system tray</span>
+                    <input
+                      type="checkbox"
+                      checked={minimizeToTray}
+                      onChange={(e) => handleToggleMinimizeToTray(e.target.checked)}
+                      className="rounded-[3px] border-neutral-300 text-blue-600 h-3.5 w-3.5"
+                    />
+                  </label>
 
                   <button
                     onClick={handleOpenProtectedModal}

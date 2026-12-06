@@ -49,15 +49,31 @@ contextBridge.exposeInMainWorld('sentinelAPI', {
   openPathInExplorer: (targetPath) => ipcRenderer.invoke('shell:open-path', targetPath),
   setWindowTheme: (isDark) => ipcRenderer.invoke('window:set-theme', isDark),
 
-  // Live Sentinel Watcher
+  // Live Sentinel Watcher (multi-folder + tray)
   startSentinelWatch: (dirPath, options) => ipcRenderer.invoke('sentinel:start-watch', dirPath, options),
-  stopSentinelWatch: () => ipcRenderer.invoke('sentinel:stop-watch'),
+  stopSentinelWatch: (dirPath) => ipcRenderer.invoke('sentinel:stop-watch', dirPath),
   getSentinelStatus: () => ipcRenderer.invoke('sentinel:get-status'),
   onSentinelEvent: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('sentinel:event', handler);
     return () => ipcRenderer.removeListener('sentinel:event', handler);
   },
+  onNavigateTab: (callback) => {
+    const handler = (_event, tab) => callback(tab);
+    ipcRenderer.on('app:navigate-tab', handler);
+    return () => ipcRenderer.removeListener('app:navigate-tab', handler);
+  },
+
+  // Per-Folder Saved Recipes & App Settings
+  getRecipes: () => ipcRenderer.invoke('recipes:get'),
+  saveRecipe: (recipe) => ipcRenderer.invoke('recipes:save', recipe),
+  deleteRecipe: (dirPath) => ipcRenderer.invoke('recipes:delete', dirPath),
+  getAppSettings: () => ipcRenderer.invoke('settings:get'),
+  saveAppSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
+
+  // Clutter Sweeper (Extracted Archives & Stale Installers)
+  scanClutter: (dirPath, options) => ipcRenderer.invoke('fs:scan-clutter', dirPath, options),
+  quarantineClutter: (payload) => ipcRenderer.invoke('fs:quarantine-clutter', payload),
 
   // Empty Folder Janitor
   scanEmptyFolders: (dirPath) => ipcRenderer.invoke('fs:scan-empty-folders', dirPath),
