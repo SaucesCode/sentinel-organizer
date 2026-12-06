@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "electron": "electron .",
+    "start": "node scripts/start-app.mjs",
     "app": "node scripts/start-app.mjs",
     "dist": "npm run build && electron-builder --win"
   },

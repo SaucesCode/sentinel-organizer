@@ -64,6 +64,7 @@ export interface ScanResult {
   totalBytes: number;
   candidates: FileCandidate[];
   protectedFolders?: ProtectedFolderItem[];
+  truncatedDirsCount?: number;
 }
 
 export interface OrganizeRule {
@@ -107,7 +108,7 @@ export interface OrganizeSession {
   errorCount: number;
   cleanedEmptyCount?: number;
   profileName?: string;
-  status: 'COMPLETED' | 'COMPLETED_WITH_WARNINGS' | 'REVERTED';
+  status: 'IN_PROGRESS' | 'COMPLETED' | 'COMPLETED_WITH_WARNINGS' | 'PARTIALLY_REVERTED' | 'REVERTED';
   revertedAtIso?: string;
   restoredFiles?: number;
   records: LedgerRecord[];
@@ -129,6 +130,14 @@ export interface DuplicateGroup {
   hash: string;
   size: number;
   files: DuplicateFile[];
+}
+
+export interface DuplicateProgressData {
+  phase: 'indexing' | 'partial' | 'full';
+  current: number;
+  total: number;
+  percentage: number;
+  currentFile: string;
 }
 
 export interface ProgressData {
@@ -180,17 +189,24 @@ declare global {
   interface Window {
     sentinelAPI: {
       selectDirectory: () => Promise<string | null>;
+      getPathForFile?: (file: File) => string;
+      resolveDroppedPath?: (droppedPath: string) => Promise<{ path: string; resolvedFromFile: boolean }>;
       getSystemInfo: () => Promise<SystemInfo>;
       getQuickFolders: () => Promise<QuickFolderItem[]>;
       scanDirectory: (dirPath: string, optionsOrRules?: ScanOptions | OrganizeRule[], legacyDestinationDir?: string) => Promise<ScanResult>;
       executeOrganize: (payload: { dirPath: string; destinationDir?: string; candidates: FileCandidate[]; organizeByChronology?: boolean; dateStrategy?: DateStrategy; profileName?: string }) => Promise<OrganizeSession>;
       getAuditLedger: () => Promise<AuditLedger>;
+      exportAuditLedger?: () => Promise<{ canceled: boolean; filePath?: string; sessionsCount?: number }>;
+      clearRevertedSessions?: () => Promise<{ removedSessions: number; remainingSessions: number }>;
       undoSession: (sessionId: string) => Promise<{ sessionId: string; restoredCount: number; failureCount: number; cleanedEmptyCount?: number; status: string }>;
       undoSingleFile: (payload: { sessionId: string; fileId: string }) => Promise<{ success: boolean; restoredPath: string; cleanedEmptyCount?: number }>;
-      scanDuplicates: (dirPath: string) => Promise<{ scannedRoot: string; duplicateGroupsCount: number; duplicates: DuplicateGroup[] }>;
+      scanDuplicates: (dirPath: string) => Promise<{ scannedRoot: string; duplicateGroupsCount: number; duplicates: DuplicateGroup[]; cancelled?: boolean; filesScanned?: number; truncatedDirsCount?: number }>;
+      cancelDuplicateScan?: () => Promise<{ cancelled: boolean }>;
+      onDuplicateProgress?: (callback: (data: DuplicateProgressData) => void) => () => void;
       resolveDuplicates: (payload: { filesToQuarantine: string[]; targetDir: string }) => Promise<{ quarantineDir: string; results: any[]; sessionId?: string }>;
       getProfiles: () => Promise<{ profiles: OrganizeProfile[]; activeProfileId: string }>;
       saveProfiles: (payload: { profiles: OrganizeProfile[]; activeProfileId: string }) => Promise<boolean>;
+      resetBuiltinProfile?: (profileId: string) => Promise<{ profiles: OrganizeProfile[]; activeProfileId: string }>;
       onProgress: (callback: (data: ProgressData) => void) => () => void;
       openPathInExplorer: (targetPath: string) => Promise<boolean>;
       setWindowTheme?: (isDark: boolean) => Promise<boolean>;

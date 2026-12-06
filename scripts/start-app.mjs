@@ -1,13 +1,28 @@
-import { spawn } from 'child_process';
+import { spawn, execFileSync } from 'child_process';
 import http from 'http';
-import path from 'path';
+
+const isWin = process.platform === 'win32';
+const npxBin = isWin ? 'npx.cmd' : 'npx';
+
+function killProcessTree(child) {
+  if (!child || !child.pid) return;
+  if (isWin) {
+    try {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      return;
+    } catch {}
+  }
+  try {
+    child.kill();
+  } catch {}
+}
 
 console.log('⚡ Starting SentinelFS Development Suite...');
 
 // 1. Spawn Vite dev server
-const vite = spawn('npx.cmd', ['vite'], {
+const vite = spawn(npxBin, ['vite'], {
   stdio: 'inherit',
-  shell: true
+  shell: isWin
 });
 
 function checkViteReady() {
@@ -33,20 +48,20 @@ await checkViteReady();
 console.log('✅ Vite Dev Server Ready on http://localhost:5173');
 console.log('🚀 Launching Electron Desktop Window...');
 
-const electron = spawn('npx.cmd', ['electron', '.'], {
+const electron = spawn(npxBin, ['electron', '.'], {
   stdio: 'inherit',
-  shell: true,
+  shell: isWin,
   env: { ...process.env, NODE_ENV: 'development' }
 });
 
 electron.on('close', (code) => {
   console.log(`Electron closed with code ${code}. Stopping Vite...`);
-  vite.kill();
+  killProcessTree(vite);
   process.exit(code || 0);
 });
 
 process.on('SIGINT', () => {
-  electron.kill();
-  vite.kill();
+  killProcessTree(electron);
+  killProcessTree(vite);
   process.exit(0);
 });

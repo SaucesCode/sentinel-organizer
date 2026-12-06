@@ -17,16 +17,16 @@ A native desktop file organizer and SHA-256 duplicate finder built with **Electr
 - **Accurate Date Source Modes**
   - Choose between **Downloaded / Created** (Windows `birthtime`, default so older files downloaded today go into *this* month's folder), **Smart (Filename → Created)** (parses `YYYY-MM-DD` / `YYYYMMDD` dates from screenshots, invoices, and camera filenames), or **Date Modified**.
 - **1-Click Quick Access & Explorer Workflow**
-  - Jump straight to `Downloads`, `Desktop`, `Documents`, `Pictures`, or **Recent Folders** from the sidebar, sort preview columns (`Name`, `Status`, `Current Folder`, `Target Folder`, `Date`, `Size`), and right-click or click any row to reveal it in Windows File Explorer.
+  - Switch folders via the integrated **Folder Switcher** (`Downloads`, `Desktop`, `Documents`, `Pictures`, Recent Folders, or drag-and-drop), sort preview columns (`File`, `Destination`, `Date`, `Size`), toggle `List` / `Folders` views, and reveal any file in Windows File Explorer.
 - **Re-Organize Subfolders & Auto-Clean Empty Folders**
-  - Toggle **Re-organize Subfolders** to switch between Category-based and Date-based folder layouts at any time; leftover empty folders are automatically pruned after organizing or undoing.
+  - Toggle **Include subfolders** inside the collapsible **Options** drawer to switch between Category-based and Date-based folder layouts at any time; leftover empty folders are automatically pruned after organizing or undoing.
 - **2-Phase SHA-256 Duplicate Finder**
   - **Phase 1:** Rapidly groups files by exact byte size, eliminating 99% of non-duplicates without disk-heavy hashing.
-  - **Phase 2:** Computes cryptographic `SHA-256` hashes only for size-matched candidates, allowing safe quarantine of redundant copies with 1-click restoration.
+  - **Phase 2:** Computes bounded-concurrency `SHA-256` hashes with live progress and cancel support only for size-matched candidates, allowing safe quarantine of redundant copies with 1-click restoration.
 - **Complete Audit History & Instant Undo**
-  - Every file move is logged in a local transaction ledger. Restore a **single file** via universal search or revert an **entire batch session** back to its original paths.
+  - Every file move is logged in a local transaction ledger with virtualized browsing, JSON export, and cleanup of restored sessions. Restore a **single file** via search or revert an **entire batch session** (including cross-drive moves) back to its original paths.
 - **Customizable Routing Profiles & Background Auto-Watch**
-  - Switch between built-in profiles (*General Purpose*, *Software Developer*, *Media & Creative Studio*, *Business & Finance*, *Desktop Declutter*), create custom rules, or watch a folder in real time.
+  - Switch between built-in profiles (*General Purpose*, *Software Developer*, *Media & Creative Studio*, *Business & Finance*, *Desktop Declutter*), edit rules with a live filename tester, reset built-in defaults, or watch a folder in real time.
 - **100% Offline & Hardened Safety Guarantees**
   - Runs 100% offline in packaged builds (`asar: true`, Electron `sandbox: true`, strict CSP, zero outbound network connections).
   - Blocks symlinks/NTFS junctions, UNC network paths, path traversal, and OS/application directories, and never overwrites or executes user files.
@@ -85,15 +85,15 @@ sentinel-organizer/
 │   └── start-app.mjs     # Dev runner orchestrating Vite + Electron
 ├── src/
 │   ├── components/
-│   │   ├── OrganizeView.tsx         # File Explorer workspace & live preview table
+│   │   ├── OrganizeView.tsx         # Single-canvas file organizer, virtualized table & Options drawer
 │   │   ├── DuplicateHunterView.tsx  # 2-phase SHA-256 duplicate scanner & quarantine manager
-│   │   ├── AuditLedgerView.tsx      # Universal file search, history log & single/batch undo
-│   │   ├── ProfileTemplatesView.tsx # Custom & preset routing profiles and rules
-│   │   ├── Sidebar.tsx              # Native navigation rail & profile switcher
-│   │   └── StatusBar.tsx            # Bottom desktop status bar
-│   ├── App.tsx           # Native window titlebar, breadcrumbs & split-pane shell
+│   │   ├── AuditLedgerView.tsx      # Virtualized move history, JSON export & single/batch undo
+│   │   ├── ProfileTemplatesView.tsx # Custom & preset routing profiles, rule editor & filename tester
+│   │   └── ConfirmDialog.tsx        # Accessible in-app confirmation modal
+│   ├── App.tsx           # Integrated 44px top bar, tab shell & theme sync
+│   ├── main.tsx          # React root with error boundary
 │   ├── types.ts          # TypeScript interfaces for IPC & state
-│   └── index.css         # System typography, scrollbars & drag-region styles
+│   └── index.css         # Theme tokens, focus states, scrollbars & drag-region styles
 └── package.json
 ```
 

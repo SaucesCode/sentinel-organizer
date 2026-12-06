@@ -1,7 +1,15 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('sentinelAPI', {
   selectDirectory: () => ipcRenderer.invoke('dialog:select-directory'),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
+  resolveDroppedPath: (droppedPath) => ipcRenderer.invoke('fs:resolve-dropped-path', droppedPath),
   getSystemInfo: () => ipcRenderer.invoke('system:get-info'),
   getQuickFolders: () => ipcRenderer.invoke('system:get-quick-folders'),
   
@@ -11,16 +19,25 @@ contextBridge.exposeInMainWorld('sentinelAPI', {
   
   // History & Undo
   getAuditLedger: () => ipcRenderer.invoke('fs:get-audit-ledger'),
+  exportAuditLedger: () => ipcRenderer.invoke('fs:export-audit-ledger'),
+  clearRevertedSessions: () => ipcRenderer.invoke('fs:clear-reverted-sessions'),
   undoSession: (sessionId) => ipcRenderer.invoke('fs:undo-session', sessionId),
   undoSingleFile: (payload) => ipcRenderer.invoke('fs:undo-single-file', payload),
   
   // Duplicate Hunter
   scanDuplicates: (dirPath) => ipcRenderer.invoke('fs:scan-duplicates', dirPath),
+  cancelDuplicateScan: () => ipcRenderer.invoke('fs:cancel-duplicate-scan'),
+  onDuplicateProgress: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('duplicates:progress', handler);
+    return () => ipcRenderer.removeListener('duplicates:progress', handler);
+  },
   resolveDuplicates: (payload) => ipcRenderer.invoke('fs:resolve-duplicates', payload),
   
   // Multi-Profile Templates
   getProfiles: () => ipcRenderer.invoke('profiles:get'),
   saveProfiles: (payload) => ipcRenderer.invoke('profiles:save', payload),
+  resetBuiltinProfile: (profileId) => ipcRenderer.invoke('profiles:reset-builtin', profileId),
   
   // Progress listener
   onProgress: (callback) => {

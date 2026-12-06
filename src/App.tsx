@@ -1,29 +1,36 @@
-import React, { useState, useEffect } from 'react';
-import { FolderTree, Sun, Moon, FolderOpen, ChevronRight } from 'lucide-react';
-import { Sidebar } from './components/Sidebar';
-import { StatusBar } from './components/StatusBar';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Sun, Moon, Radio } from 'lucide-react';
 import { OrganizeView } from './components/OrganizeView';
 import { DuplicateHunterView } from './components/DuplicateHunterView';
 import { AuditLedgerView } from './components/AuditLedgerView';
 import { ProfileTemplatesView } from './components/ProfileTemplatesView';
-import { SystemInfo, OrganizeProfile, QuickFolderItem } from './types';
+import { OrganizeProfile, QuickFolderItem, SentinelWatchStatus } from './types';
+
+type TabId = 'organize' | 'duplicates' | 'ledger' | 'profiles';
+
+const NAV_TABS: Array<{ id: TabId; label: string }> = [
+  { id: 'organize', label: 'Organize' },
+  { id: 'duplicates', label: 'Duplicates' },
+  { id: 'ledger', label: 'History' },
+  { id: 'profiles', label: 'Rules' },
+];
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<string>('organize');
+  const [activeTab, setActiveTab] = useState<TabId>('organize');
   const [selectedDir, setSelectedDir] = useState<string>('');
-  const [_systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [quickFolders, setQuickFolders] = useState<QuickFolderItem[]>([]);
   const [recentFolders, setRecentFolders] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('sentinel_recent_dirs');
       const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string' && p.length > 0).slice(0, 5) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((p): p is string => typeof p === 'string' && p.length > 0).slice(0, 5)
+        : [];
     } catch {
       return [];
     }
   });
-  
-  // Theme state: defaults to false (Light Mode)
+
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     return localStorage.getItem('sentinel_theme') === 'dark';
   });
@@ -42,19 +49,12 @@ export const App: React.FC = () => {
   }, [isDarkMode]);
 
   const toggleTheme = () => setIsDarkMode(prev => !prev);
-  
-  // Profile state
+
   const [profiles, setProfiles] = useState<OrganizeProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>('general');
-  
-  // Stats state for status bar
-  const [stats, setStats] = useState<{ total: number; selected: number; bytes: number }>({
-    total: 0,
-    selected: 0,
-    bytes: 0
-  });
+  const [organizeRefreshKey, setOrganizeRefreshKey] = useState<number>(0);
+  const [watchStatus, setWatchStatus] = useState<SentinelWatchStatus | null>(null);
 
-  // Load profiles and system info on mount
   useEffect(() => {
     const init = async () => {
       try {
@@ -65,22 +65,32 @@ export const App: React.FC = () => {
             setActiveProfileId(pData.activeProfileId || 'general');
           }
         }
-        if (window.sentinelAPI?.getSystemInfo) {
-          const info = await window.sentinelAPI.getSystemInfo();
-          setSystemInfo(info);
-        }
         if (window.sentinelAPI?.getQuickFolders) {
           const qf = await window.sentinelAPI.getQuickFolders();
           if (Array.isArray(qf)) setQuickFolders(qf);
+        }
+        if (window.sentinelAPI?.getSentinelStatus) {
+          const s = await window.sentinelAPI.getSentinelStatus();
+          setWatchStatus(s);
         }
       } catch (err) {
         console.warn('Initialization error:', err);
       }
     };
     init();
+
+    let unEvent: (() => void) | undefined;
+    if (window.sentinelAPI?.onSentinelEvent) {
+      unEvent = window.sentinelAPI.onSentinelEvent(() => {
+        window.sentinelAPI?.getSentinelStatus?.().then(setWatchStatus).catch(() => {});
+      });
+    }
+    return () => {
+      if (unEvent) unEvent();
+    };
   }, []);
 
-  const handleSelectDirectory = (dir: string) => {
+  const handleSelectDirectory = useCallback((dir: string) => {
     setSelectedDir(dir);
     const trimmed = dir.trim();
     if (!trimmed) return;
@@ -91,16 +101,9 @@ export const App: React.FC = () => {
       } catch {}
       return next;
     });
-  };
+  }, []);
 
-  const handleQuickOpenDir = (dir: string) => {
-    handleSelectDirectory(dir);
-    if (activeTab !== 'organize' && activeTab !== 'duplicates') {
-      setActiveTab('organize');
-    }
-  };
-
-  const handleUpdateProfiles = async (nextProfiles: OrganizeProfile[], nextActiveId: string) => {
+  const handleUpdateProfiles = useCallback(async (nextProfiles: OrganizeProfile[], nextActiveId: string) => {
     setProfiles(nextProfiles);
     setActiveProfileId(nextActiveId);
     try {
@@ -113,9 +116,9 @@ export const App: React.FC = () => {
     } catch (err) {
       console.error('Failed to save profiles:', err);
     }
-  };
+  }, []);
 
-  const handleSelectProfile = (id: string) => {
+  const handleSelectProfile = useCallback((id: string) => {
     setActiveProfileId(id);
     if (window.sentinelAPI?.saveProfiles) {
       window.sentinelAPI.saveProfiles({
@@ -123,144 +126,147 @@ export const App: React.FC = () => {
         activeProfileId: id
       });
     }
-  };
+  }, [profiles]);
 
   const activeProfile = profiles.find(p => p.id === activeProfileId) || profiles[0] || {
     id: 'general',
     name: 'General Purpose',
+    description: '',
     rules: []
   };
 
-  const pathSegments = selectedDir ? selectedDir.split(/[/\\]/).filter(Boolean) : [];
-
   return (
     <div className={`h-screen w-screen flex flex-col overflow-hidden font-sans select-none antialiased ${
-      isDarkMode ? 'bg-[#111318] text-slate-100' : 'bg-[#f3f4f6] text-slate-800'
+      isDarkMode ? 'bg-[#111214] text-[#eceef2]' : 'bg-[#f7f7f6] text-[#171717]'
     }`}>
-      {/* Native Integrated Window Titlebar (36px) */}
-      <header className={`h-9 shrink-0 border-b flex items-center justify-between pl-3 pr-[142px] app-drag-region ${
-        isDarkMode 
-          ? 'bg-[#111318] border-[#242936] text-slate-200' 
-          : 'bg-[#f1f5f9] border-slate-300/90 text-slate-800'
+      {/* Single Clean Integrated Top Bar (44px) */}
+      <header className={`h-11 shrink-0 border-b flex items-center justify-between pl-4 pr-[144px] app-drag-region ${
+        isDarkMode
+          ? 'bg-[#111214] border-[#22252c]'
+          : 'bg-[#f7f7f6] border-[#e6e6e3]'
       }`}>
-        {/* Left: Application Icon & Name */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        {/* Left: Quiet Wordmark + 4 Primary Tabs */}
+        <div className="flex items-center gap-6 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <div className="h-5 w-5 rounded-[4px] bg-blue-600 flex items-center justify-center text-white shadow-xs">
-              <FolderTree className="h-3 w-3" />
-            </div>
-            <span className="font-semibold text-[12.5px] tracking-tight">
+            <svg
+              viewBox="0 0 18 18"
+              fill="none"
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-500"
+            >
+              <rect x="2" y="3" width="14" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M2 7.2H16" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M6.5 11.2H11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <span className="font-semibold text-[13px] tracking-[-0.015em]">
               SentinelFS
             </span>
           </div>
 
-          <span className={`text-xs ${isDarkMode ? 'text-slate-700' : 'text-slate-300'}`}>|</span>
-
-          {/* Breadcrumb Path Indicator in Titlebar */}
-          <div className="flex items-center gap-1 text-[11.5px] text-slate-500 dark:text-slate-400 truncate max-w-[520px]">
-            <FolderOpen className="h-3.5 w-3.5 text-amber-500 shrink-0 mr-0.5" />
-            {pathSegments.length > 0 ? (
-              pathSegments.map((seg, idx) => (
-                <React.Fragment key={idx}>
-                  {idx > 0 && <ChevronRight className="h-3 w-3 text-slate-400 shrink-0" />}
-                  <span className={idx === pathSegments.length - 1 ? 'font-medium text-slate-700 dark:text-slate-200 truncate' : 'truncate'}>
-                    {seg}
-                  </span>
-                </React.Fragment>
-              ))
-            ) : (
-              <span>No directory open</span>
-            )}
-          </div>
+          <nav aria-label="Main navigation" className="flex items-center gap-1 app-no-drag">
+            {NAV_TABS.map(tab => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 h-7 rounded-[6px] text-[12.5px] transition-colors ${
+                    isActive
+                      ? isDarkMode
+                        ? 'bg-[#20232a] text-white font-medium'
+                        : 'bg-white text-[#171717] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]'
+                      : isDarkMode
+                        ? 'text-[#8b919e] hover:text-[#eceef2] hover:bg-white/[0.04]'
+                        : 'text-[#666662] hover:text-[#171717] hover:bg-black/[0.04]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Right (Before Windows Caption Buttons): Theme Switcher */}
-        <div className="flex items-center gap-1.5 app-no-drag shrink-0">
+        {/* Right: Quiet Live Watch Indicator (only when active) + Theme Icon */}
+        <div className="flex items-center gap-2 app-no-drag shrink-0">
+          {watchStatus?.isWatching && (
+            <button
+              onClick={() => setActiveTab('organize')}
+              title={`Auto-Watch active on ${watchStatus.watchedDir || ''} (${watchStatus.filesProcessed} moved)`}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 transition-colors ${
+                isDarkMode
+                  ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'bg-emerald-600/10 text-emerald-800 hover:bg-emerald-600/15'
+              }`}
+            >
+              <Radio className="h-3 w-3 animate-pulse" />
+              <span className="tabular-nums">Watching · {watchStatus.filesProcessed}</span>
+            </button>
+          )}
+
           <button
             onClick={toggleTheme}
-            className={`h-6 px-2 rounded-[4px] border text-[11px] flex items-center gap-1.5 transition-colors ${
-              isDarkMode 
-                ? 'bg-[#1b1f2a] hover:bg-[#252b3b] border-[#2e3646] text-slate-300' 
-                : 'bg-white hover:bg-slate-100 border-slate-300/90 text-slate-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)]'
+            aria-label={isDarkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors ${
+              isDarkMode
+                ? 'text-[#8b919e] hover:text-white hover:bg-white/[0.06]'
+                : 'text-[#666662] hover:text-[#171717] hover:bg-black/[0.05]'
             }`}
-            title={isDarkMode ? 'Switch to Light Appearance' : 'Switch to Dark Appearance'}
           >
-            {isDarkMode ? (
-              <>
-                <Sun className="h-3 w-3 text-amber-400" />
-                <span>Light</span>
-              </>
-            ) : (
-              <>
-                <Moon className="h-3 w-3 text-slate-600" />
-                <span>Dark</span>
-              </>
-            )}
+            {isDarkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
         </div>
       </header>
 
-      {/* Main Split-Pane Desktop Workbench (Flush Edge-to-Edge) */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <Sidebar
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          profiles={profiles}
-          activeProfileId={activeProfileId}
-          onSelectProfile={handleSelectProfile}
-          selectedDir={selectedDir}
-          quickFolders={quickFolders}
-          recentFolders={recentFolders}
-          onSelectQuickDir={handleQuickOpenDir}
-          isDarkMode={isDarkMode}
-          onToggleTheme={toggleTheme}
-        />
+      {/* Single Calm Workspace Canvas */}
+      <main className={`flex-1 min-h-0 flex flex-col overflow-hidden ${
+        isDarkMode ? 'bg-[#16181c]' : 'bg-white'
+      }`}>
+        <div className={activeTab === 'organize' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+          <OrganizeView
+            selectedDir={selectedDir}
+            onSelectDir={handleSelectDirectory}
+            profiles={profiles}
+            activeProfileId={activeProfileId}
+            onSelectProfile={handleSelectProfile}
+            activeRules={activeProfile.rules || []}
+            activeProfileName={activeProfile.name}
+            onUndoClick={() => setActiveTab('ledger')}
+            quickFolders={quickFolders}
+            recentFolders={recentFolders}
+            refreshKey={organizeRefreshKey}
+            isActive={activeTab === 'organize'}
+            isDarkMode={isDarkMode}
+          />
+        </div>
 
-        <main className={`flex-1 min-h-0 flex flex-col overflow-hidden ${
-          isDarkMode ? 'bg-[#181b24]' : 'bg-white'
-        }`}>
-          {activeTab === 'organize' && (
-            <OrganizeView
-              selectedDir={selectedDir}
-              onSelectDir={handleSelectDirectory}
-              activeRules={activeProfile.rules || []}
-              activeProfileName={activeProfile.name}
-              onSessionComplete={() => {}}
-              onUndoClick={() => setActiveTab('ledger')}
-              onStatsChange={(total, selected, bytes) => setStats({ total, selected, bytes })}
-              isDarkMode={isDarkMode}
-            />
-          )}
-          {activeTab === 'duplicates' && (
-            <DuplicateHunterView
-              selectedDir={selectedDir}
-              onSelectDir={handleSelectDirectory}
-              isDarkMode={isDarkMode}
-            />
-          )}
-          {activeTab === 'ledger' && (
-            <AuditLedgerView isDarkMode={isDarkMode} />
-          )}
-          {activeTab === 'profiles' && (
-            <ProfileTemplatesView
-              profiles={profiles}
-              activeProfileId={activeProfileId}
-              onUpdateProfiles={handleUpdateProfiles}
-              isDarkMode={isDarkMode}
-            />
-          )}
-        </main>
-      </div>
+        <div className={activeTab === 'duplicates' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+          <DuplicateHunterView
+            selectedDir={selectedDir}
+            onSelectDir={handleSelectDirectory}
+            quickFolders={quickFolders}
+            recentFolders={recentFolders}
+            isDarkMode={isDarkMode}
+          />
+        </div>
 
-      {/* Native Desktop Status Bar */}
-      <StatusBar
-        selectedDir={selectedDir}
-        activeProfileName={activeProfile.name}
-        totalFiles={stats.total}
-        selectedFiles={stats.selected}
-        totalBytes={stats.bytes}
-        isDarkMode={isDarkMode}
-      />
+        {activeTab === 'ledger' && (
+          <AuditLedgerView
+            onSessionReverted={() => setOrganizeRefreshKey(k => k + 1)}
+            isDarkMode={isDarkMode}
+          />
+        )}
+
+        {activeTab === 'profiles' && (
+          <ProfileTemplatesView
+            profiles={profiles}
+            activeProfileId={activeProfileId}
+            onUpdateProfiles={handleUpdateProfiles}
+            isDarkMode={isDarkMode}
+          />
+        )}
+      </main>
     </div>
   );
 };
