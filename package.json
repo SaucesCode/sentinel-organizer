@@ -3,7 +3,7 @@
   "version": "1.3.0",
   "description": "Autonomous File Sentinel & Organization Engine (ISO 25010 & ISO 27001 Compliant)",
   "main": "electron/main.cjs",
-  "author": "Antigravity Pair Programmer",
+  "author": "James Patrick De Mesa",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
