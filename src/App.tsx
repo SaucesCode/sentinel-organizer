@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Sun, Moon, Radio, Folder, X } from 'lucide-react';
+import { Sun, Moon, Radio, Folder, X, HelpCircle } from 'lucide-react';
 import { OrganizeView } from './components/OrganizeView';
 import { DuplicateHunterView } from './components/DuplicateHunterView';
 import { AuditLedgerView } from './components/AuditLedgerView';
 import { ProfileTemplatesView } from './components/ProfileTemplatesView';
+import { HelpGuideModal } from './components/HelpGuideModal';
 import { OrganizeProfile, QuickFolderItem, SentinelWatchStatus } from './types';
 
 type TabId = 'organize' | 'duplicates' | 'ledger' | 'profiles';
@@ -55,7 +56,19 @@ export const App: React.FC = () => {
   const [organizeRefreshKey, setOrganizeRefreshKey] = useState<number>(0);
   const [watchStatus, setWatchStatus] = useState<SentinelWatchStatus | null>(null);
   const [showWatchMenu, setShowWatchMenu] = useState<boolean>(false);
+  const [showHelpModal, setShowHelpModal] = useState<boolean>(false);
   const watchMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setShowHelpModal(v => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!showWatchMenu) return;
@@ -314,6 +327,19 @@ export const App: React.FC = () => {
           )}
 
           <button
+            onClick={() => setShowHelpModal(true)}
+            aria-label="Open Quick Guide"
+            title="Quick Guide (F1)"
+            className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors ${
+              isDarkMode
+                ? 'text-[#8b919e] hover:text-white hover:bg-white/[0.06]'
+                : 'text-[#666662] hover:text-[#171717] hover:bg-black/[0.05]'
+            }`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </button>
+
+          <button
             onClick={toggleTheme}
             aria-label={isDarkMode ? 'Switch to light theme' : 'Switch to dark theme'}
             title={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -376,6 +402,12 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      <HelpGuideModal
+        open={showHelpModal}
+        isDarkMode={isDarkMode}
+        onClose={() => setShowHelpModal(false)}
+      />
     </div>
   );
 };

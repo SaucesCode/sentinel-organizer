@@ -5,6 +5,7 @@ node_modules/
 dist/
 release/
 out/
+media/
 
 # Logs & temporary files
 *.log

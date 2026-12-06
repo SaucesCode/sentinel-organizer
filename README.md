@@ -6,7 +6,7 @@
 
 An offline Windows desktop file organizer that routes files by **where you downloaded them from**, protects coding projects and portable apps automatically, and lets you undo every move in one click.
 
-[Download for Windows (Latest Release)](https://github.com/SaucesCode/sentinel-organizer/releases/latest) · [Release Notes](https://github.com/SaucesCode/sentinel-organizer/releases) · [MIT License](LICENSE)
+[Download for Windows (Latest Release)](https://github.com/SaucesCode/sentinel-organizer/releases/latest) · [User Guide](docs/USER_GUIDE.md) · [Release Notes](https://github.com/SaucesCode/sentinel-organizer/releases) · [MIT License](LICENSE)
 
 ---
 
@@ -97,11 +97,14 @@ sentinel-organizer/
 │   │   ├── DuplicateHunterView.tsx  # Cleanup view: SHA-256 duplicates + archives/installers sweeper
 │   │   ├── AuditLedgerView.tsx      # Virtualized move history, JSON export & single/batch undo
 │   │   ├── ProfileTemplatesView.tsx # Routing profiles, rule editor & live filename + domain tester
+│   │   ├── HelpGuideModal.tsx       # Offline in-app Quick Guide modal (F1)
 │   │   └── ConfirmDialog.tsx        # Accessible in-app confirmation modal
 │   ├── App.tsx                      # Integrated 44px top bar, watch popover & theme sync
 │   ├── main.tsx                     # React entry with error boundary
 │   ├── types.ts                     # TypeScript interfaces for IPC & state
 │   └── index.css                    # Warm-neutral light / obsidian dark theme tokens
+├── docs/
+│   └── USER_GUIDE.md                # Full step-by-step user manual
 ├── LICENSE                          # MIT License
 └── package.json
 ```
