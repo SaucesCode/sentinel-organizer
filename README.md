@@ -1,58 +1,60 @@
-# Sentinel Organizer (`sentinel-fs`)
+<p align="left">
+  <img src="build/icon.png" width="56" height="56" alt="SentinelFS icon" />
+</p>
 
-A native desktop file organizer and SHA-256 duplicate finder built with **Electron**, **React**, **TypeScript**, and **Tailwind CSS**. Sentinel helps you organize cluttered folders (like `Downloads`, `Desktop`, or project directories) into clean, predictable folder structures with full undo capability.
+# SentinelFS
 
----
+An offline Windows desktop file organizer that routes files by **where you downloaded them from**, protects coding projects and portable apps automatically, and lets you undo every move in one click.
 
-## Key Features
-
-- **Download Source Routing (Windows NTFS `Zone.Identifier`)**
-  - Automatically reads Windows NTFS download-origin metadata (**100% offline, no browser extension**) to route files by *where they came from* — e.g. `github.com` → `Developer/Downloads`, `figma.com`/`canva.com` → `Design/Downloads`, `mail.google.com`/`outlook.*` → `Documents/Email Attachments` — with customizable `Source URL` rules and a live filename + domain tester.
-- **Per-Folder Saved Recipes & Multi-Folder System Tray Auto-Watch**
-  - Save each folder's own profile, structure, date source, and destination as a reusable **Recipe** that auto-applies whenever you switch folders.
-  - Monitor **multiple folders simultaneously** in the Windows System Tray with batched notifications and 1-click Undo in History.
-- **Flexible Folder Structure Strategies**
-  - **Category Only:** `Documents/`, `Images/`, `Archives/`, etc.
-  - **Category + Month (`YYYY-MM - Month`):** `Documents/2026-11 - November/`
-  - **Category + Month (`Month YYYY`):** `Documents/November 2026/`
-  - **Category + Date (`YYYY-MM-DD`):** `Documents/2026-11-06/`
-  - **Date Only (`YYYY-MM - Month`, `Month YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or `YYYY-QN`):** Group strictly by when files were created or modified so you can find files by memory of when you downloaded or worked on them.
-- **Smart Project & Application Folder Protection**
-  - Automatically detects and shields intact coding projects (`package.json`, `.git`, `pyproject.toml`, `.sln`, `Cargo.toml`, virtualenvs, `node_modules`, etc.), games, and unpacked portable apps (`.exe` + runtime files) so Sentinel never rips internal project files apart—plus support for pinning custom excluded folders.
-- **Accurate Date Source Modes**
-  - Choose between **Downloaded / Created** (Windows `birthtime`, default so older files downloaded today go into *this* month's folder), **Smart (Filename → Created)** (parses `YYYY-MM-DD` / `YYYYMMDD` dates from screenshots, invoices, and camera filenames), or **Date Modified**.
-- **1-Click Quick Access & Explorer Workflow**
-  - Switch folders via the integrated **Folder Switcher** (`Downloads`, `Desktop`, `Documents`, `Pictures`, Recent Folders, or drag-and-drop), sort preview columns (`File`, `Destination`, `Date`, `Size`), toggle `List` / `Folders` views, and reveal any file in Windows File Explorer.
-- **Re-Organize Subfolders & Auto-Clean Empty Folders**
-  - Toggle **Include subfolders** inside the collapsible **Options** drawer to switch between Category-based and Date-based folder layouts at any time; leftover empty folders are automatically pruned after organizing or undoing.
-- **Cleanup Suite: 2-Phase SHA-256 Duplicate Finder + Archives & Installers Sweeper**
-  - **Exact Duplicates:** Groups files by byte size first, then computes bounded-concurrency `SHA-256` hashes with live progress and cancel support.
-  - **Archives & Installers Sweeper:** Automatically spots already-extracted archives (e.g. `dataset.zip` sitting next to a non-empty `dataset/` folder) and unused setup installers (`.exe`, `.msi`, etc.) while shielding portable apps and coding projects. All quarantined files are logged in History for 1-click Undo.
-- **Complete Audit History & Instant Undo**
-  - Every file move is logged in a local transaction ledger with virtualized browsing, JSON export, and cleanup of restored sessions. Restore a **single file** via search or revert an **entire batch session** (including cross-drive moves) back to its original paths.
-- **Customizable Routing Profiles & Background Auto-Watch**
-  - Switch between built-in profiles (*General Purpose*, *Software Developer*, *Media & Creative Studio*, *Business & Finance*, *Desktop Declutter*), edit rules with a live filename tester, reset built-in defaults, or watch a folder in real time.
-- **100% Offline & Hardened Safety Guarantees**
-  - Runs 100% offline in packaged builds (`asar: true`, Electron `sandbox: true`, strict CSP, zero outbound network connections).
-  - Blocks symlinks/NTFS junctions, UNC network paths, path traversal, and OS/application directories, and never overwrites or executes user files.
+[Download for Windows (Latest Release)](https://github.com/SaucesCode/sentinel-organizer/releases/latest) · [Release Notes](https://github.com/SaucesCode/sentinel-organizer/releases) · [MIT License](LICENSE)
 
 ---
 
-## Tech Stack
+## Download
 
-- **Desktop Runtime:** Electron 33 (Main + Preload IPC bridge with `contextIsolation`)
-- **Frontend:** React 18, TypeScript, Tailwind CSS, Lucide Icons
-- **Build Tooling:** Vite 5, `electron-builder`
+Grab the latest pre-built Windows binary from [GitHub Releases](https://github.com/SaucesCode/sentinel-organizer/releases/latest):
+
+| Package | Best For |
+| --- | --- |
+| **`SentinelFS Setup 1.3.0.exe`** | Standard Windows installation (Start Menu shortcut, in-place upgrades) |
+| **`SentinelFS 1.3.0.exe`** | Portable standalone executable — run anywhere without installing |
+
+> **Windows SmartScreen note:** Because SentinelFS is an unsigned, open-source indie build, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway**, or inspect the code and build from source below. Packaged builds run **100% offline** with all outbound network requests blocked at the Electron session layer.
 
 ---
 
-## Getting Started
+## Why SentinelFS
 
-### Prerequisites
+Most desktop organizers only look at file extensions, dumping every `.pdf`, `.png`, and `.zip` into generic buckets — or worse, tearing apart local Git repos and portable apps. SentinelFS is built around four practical ideas:
 
-- **Node.js** 18+ and **npm**
+### 1. Download Source Routing (Windows NTFS `Zone.Identifier`)
+Every file downloaded through Chrome, Edge, Firefox, Discord, or Gmail on Windows NTFS carries a local Alternate Data Stream (`:Zone.Identifier`) recording its origin URL. SentinelFS reads it **completely offline with no browser extension** and routes files by source:
+- `github.com`, `gitlab.com` → `Developer\Downloads`
+- `figma.com`, `canva.com`, `dribbble.com` → `Design\Downloads`
+- `mail.google.com`, `outlook.live.com` → `Documents\Email Attachments`
 
-### Installation
+When a download comes from a generic CDN (like `googleusercontent.com` or `amazonaws.com`), SentinelFS automatically resolves the human-facing `ReferrerUrl` domain instead. You can add custom `Source URL` rules and test any filename + domain live in **Rules**.
+
+### 2. Per-Folder Recipes & Multi-Folder System Tray Auto-Watch
+- Save a dedicated **Recipe** per folder (rule profile, folder structure, date source, subfolder mode, and custom destination) that auto-applies whenever you switch folders.
+- Monitor **multiple folders at once** (e.g., `Downloads` + `Desktop`) from the Windows System Tray with quiet batched notifications that jump straight to **History** for 1-click Undo.
+
+### 3. Cleanup Suite: SHA-256 Duplicates + Archives & Installers Sweeper
+- **Exact Duplicates:** 2-phase filter (exact byte size → 64 KB partial hash → bounded-concurrency SHA-256) with live progress and cancel support.
+- **Archives & Installers Sweeper:** Finds `.zip` / `.7z` / `.rar` / `.tar.gz` archives sitting next to an already-extracted non-empty folder, plus stale `.exe` / `.msi` setup installers older than a chosen threshold (`7d`, `30d`, `90d`, or `All`).
+- Nothing is permanently deleted — quarantined items move safely to `_Quarantined_Duplicates` or `_Quarantined_Cleanup` and can be restored anytime from **History**.
+
+### 4. Reversible & Safe by Default
+- **Smart Project & App Shield:** Automatically detects and skips coding projects (`package.json`, `.git`, `pyproject.toml`, `Cargo.toml`, `.sln`, `node_modules`, `.venv`, etc.) and unpacked portable applications (`.exe` + runtime `.dll`/`.pak`/`.asar` companions), plus custom excluded folders.
+- **Flexible Date & Folder Layouts:** Group by `Category`, `Category \ Month`, `Month \ Category`, `Date Only`, or `Quarter`, using Downloaded/Created date, smart filename date parsing (`YYYY-MM-DD`), or Modified date.
+- **Full Audit History & Cross-Drive Undo:** Every move (including cross-drive `EXDEV` transfers) is logged in an atomic local ledger so you can revert a single file or an entire batch session, prune empty folders automatically, or export your log as JSON.
+- **Hardened Offline Runtime:** `contextIsolation: true`, `sandbox: true`, strict production CSP (`connect-src 'none'`), zero outbound network access in packaged builds, UNC/symlink/path-traversal guards, and ReDoS-safe rule validation.
+
+---
+
+## Build from Source
+
+Requires **Node.js 18+** and **npm**.
 
 ```bash
 git clone https://github.com/SaucesCode/sentinel-organizer.git
@@ -60,17 +62,13 @@ cd sentinel-organizer
 npm install
 ```
 
-### Run in Development Mode
-
-Starts the Vite dev server and launches the native Electron desktop window:
+Run in development mode (Vite + Electron):
 
 ```bash
 npm start
 ```
 
-### Build for Production
-
-Compile TypeScript, bundle the frontend with Vite, and package the Windows desktop executable:
+Build production bundle and Windows installers (`release/`):
 
 ```bash
 npm run build
@@ -83,22 +81,28 @@ npm run dist
 
 ```text
 sentinel-organizer/
+├── build/
+│   ├── icon.svg                     # Brand vector mark
+│   ├── icon.png                     # 512x512 app icon
+│   ├── icon.ico                     # Multi-resolution Windows icon (16–256px)
+│   └── tray-icon.png                # 32x32 system tray icon
 ├── electron/
-│   ├── main.cjs          # Electron main process, filesystem engine, SHA-256 scanner & undo ledger
-│   └── preload.cjs       # Context-isolated IPC bridge (window.sentinelAPI)
+│   ├── main.cjs                     # Filesystem engine, Zone.Identifier reader, watcher, tray & undo ledger
+│   └── preload.cjs                  # Context-isolated IPC bridge (window.sentinelAPI)
 ├── scripts/
-│   └── start-app.mjs     # Dev runner orchestrating Vite + Electron
+│   └── start-app.mjs                # Dev runner orchestrating Vite + Electron
 ├── src/
 │   ├── components/
-│   │   ├── OrganizeView.tsx         # Single-canvas file organizer, virtualized table & Options drawer
-│   │   ├── DuplicateHunterView.tsx  # 2-phase SHA-256 duplicate scanner & quarantine manager
+│   │   ├── OrganizeView.tsx         # Single-canvas workspace, virtualized table & Options drawer
+│   │   ├── DuplicateHunterView.tsx  # Cleanup view: SHA-256 duplicates + archives/installers sweeper
 │   │   ├── AuditLedgerView.tsx      # Virtualized move history, JSON export & single/batch undo
-│   │   ├── ProfileTemplatesView.tsx # Custom & preset routing profiles, rule editor & filename tester
+│   │   ├── ProfileTemplatesView.tsx # Routing profiles, rule editor & live filename + domain tester
 │   │   └── ConfirmDialog.tsx        # Accessible in-app confirmation modal
-│   ├── App.tsx           # Integrated 44px top bar, tab shell & theme sync
-│   ├── main.tsx          # React root with error boundary
-│   ├── types.ts          # TypeScript interfaces for IPC & state
-│   └── index.css         # Theme tokens, focus states, scrollbars & drag-region styles
+│   ├── App.tsx                      # Integrated 44px top bar, watch popover & theme sync
+│   ├── main.tsx                     # React entry with error boundary
+│   ├── types.ts                     # TypeScript interfaces for IPC & state
+│   └── index.css                    # Warm-neutral light / obsidian dark theme tokens
+├── LICENSE                          # MIT License
 └── package.json
 ```
 
@@ -106,4 +110,4 @@ sentinel-organizer/
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 James Patrick De Mesa

@@ -1177,13 +1177,23 @@ function evaluateFileCategory(filename, rulesOrCompiled, sourceInfo = null) {
   return { targetFolder: path.join('Unsorted', cleanExt), ruleName: 'Extension Fallback', ruleId: 'fallback' };
 }
 
+function getAppIconPath() {
+  const icoPath = path.join(__dirname, '../build/icon.ico');
+  if (fs.existsSync(icoPath)) return icoPath;
+  const pngPath = path.join(__dirname, '../build/icon.png');
+  if (fs.existsSync(pngPath)) return pngPath;
+  return undefined;
+}
+
 function createWindow() {
   const isWin = process.platform === 'win32';
+  const appIconPath = getAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1220,
     height: 820,
     minWidth: 920,
     minHeight: 620,
+    ...(appIconPath ? { icon: appIconPath } : {}),
     frame: true,
     titleBarStyle: isWin ? 'hidden' : 'default',
     ...(isWin ? {
@@ -1278,6 +1288,11 @@ function showMainWindow(targetTab = null) {
 }
 
 function createTrayIconImage() {
+  const trayPath = path.join(__dirname, '../build/tray-icon.png');
+  if (fs.existsSync(trayPath)) {
+    const img = nativeImage.createFromPath(trayPath);
+    if (!img.isEmpty()) return img.resize({ width: 16, height: 16 });
+  }
   const size = 16;
   const buf = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -1288,7 +1303,6 @@ function createTrayIconImage() {
         buf[idx] = 0; buf[idx + 1] = 0; buf[idx + 2] = 0; buf[idx + 3] = 0;
         continue;
       }
-      // Clean SentinelFS blue rounded badge with white drawer lines
       const isTopBar = y === 5 && x >= 3 && x <= 12;
       const isHandle = y === 10 && x >= 5 && x <= 10;
       const isBorder = x === 1 || x === size - 2 || y === 1 || y === size - 2;

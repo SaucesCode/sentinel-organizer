@@ -191,14 +191,15 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-6 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <svg
-              viewBox="0 0 18 18"
+              viewBox="0 0 24 24"
               fill="none"
               aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-500"
+              className="h-[18px] w-[18px] shrink-0"
             >
-              <rect x="2" y="3" width="14" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M2 7.2H16" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M6.5 11.2H11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <rect x="1" y="1" width="22" height="22" rx="5.5" className="fill-blue-600 dark:fill-blue-500" />
+              <path d="M5.5 8.2C5.5 7.26 6.26 6.5 7.2 6.5H10.7C11.35 6.5 11.95 6.84 12.28 7.4L12.72 8.1C12.92 8.43 13.28 8.63 13.67 8.63H16.8C17.74 8.63 18.5 9.39 18.5 10.33V11H5.5V8.2Z" fill="#FFFFFF" fillOpacity="0.34" />
+              <rect x="5" y="10.2" width="14" height="8.4" rx="2.1" fill="#FFFFFF" />
+              <rect x="9.3" y="13.7" width="5.4" height="1.4" rx="0.7" className="fill-blue-600 dark:fill-blue-600" />
             </svg>
             <span className="font-semibold text-[13px] tracking-[-0.015em]">
               SentinelFS
