@@ -6,7 +6,7 @@
 
 An offline Windows desktop file organizer that routes files by **where you downloaded them from**, protects coding projects and portable apps automatically, and lets you undo every move in one click.
 
-[Download for Windows (Latest Release)](https://github.com/SaucesCode/sentinel-organizer/releases/latest) · [User Guide](docs/USER_GUIDE.md) · [Release Notes](https://github.com/SaucesCode/sentinel-organizer/releases) · [MIT License](LICENSE)
+[Download for Windows (Latest Release)](https://github.com/SaucesCode/sentinel-organizer/releases/latest) · [User Guide](docs/USER_GUIDE.md) · [Privacy](#privacy) · [Release Notes](https://github.com/SaucesCode/sentinel-organizer/releases) · [MIT License](LICENSE)
 
 ---
 
@@ -19,7 +19,7 @@ Grab the latest pre-built Windows binary from [GitHub Releases](https://github.c
 | **`SentinelFS Setup 1.3.0.exe`** | Standard Windows installation (Start Menu shortcut, in-place upgrades) |
 | **`SentinelFS 1.3.0.exe`** | Portable standalone executable — run anywhere without installing |
 
-> **Windows SmartScreen note:** Because SentinelFS is an unsigned, open-source indie build, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway**, or inspect the code and build from source below. Packaged builds run **100% offline** with all outbound network requests blocked at the Electron session layer.
+> **Windows SmartScreen note:** Because SentinelFS is currently an unsigned open-source indie build (code-signing application in progress with [SignPath Foundation](https://signpath.org)), Microsoft Edge may display *"isn't commonly downloaded"* (hover the download → **`…`** → **Keep** → **Show more** → **Keep anyway**) and Windows Defender SmartScreen may prompt on first launch (**More info → Run anyway**). You can also verify downloads against `SHA256SUMS.txt` on the release page or build directly from source below. Packaged builds run **100% offline** with all outbound network requests blocked at the Electron session layer.
 
 ---
 
@@ -108,6 +108,22 @@ sentinel-organizer/
 ├── LICENSE                          # MIT License
 └── package.json
 ```
+
+---
+
+## Privacy
+
+SentinelFS runs **100% offline** and does not collect, store, sell, or transmit any personal data, usage analytics, crash reports, or telemetry. In packaged builds, all outbound network requests (`http`, `https`, `ws`, `wss`, `ftp`) are explicitly blocked at the Electron session layer with `connect-src 'none'`. User profiles, saved folder recipes, exclusions, and the undo ledger are stored strictly locally in `%APPDATA%\sentinel-fs`.
+
+---
+
+## Code Signing Policy
+
+Free code signing is requested through [SignPath.io](https://signpath.io), with certificates provided by the [SignPath Foundation](https://signpath.org).
+
+- **Committers & Reviewers:** James Patrick De Mesa ([`@SaucesCode`](https://github.com/SaucesCode))
+- **Approvers:** James Patrick De Mesa ([`@SaucesCode`](https://github.com/SaucesCode))
+- **Build Integrity:** Release binaries are built cleanly from this repository via GitHub Actions (`.github/workflows/build.yml`).
 
 ---
 

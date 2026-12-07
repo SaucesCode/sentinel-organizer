@@ -1,0 +1,68 @@
+name: Build Windows Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Verify & Package (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies (locked)
+        run: npm ci
+
+      - name: Fast failure gates (syntax & typecheck)
+        shell: pwsh
+        run: |
+          node --check electron/main.cjs
+          node --check electron/preload.cjs
+          npx tsc --noEmit
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Package Windows executables
+        run: npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path "release" -Filter "SentinelFS*.exe" |
+            ForEach-Object {
+              $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash
+              "$h  $($_.Name)"
+            } | Out-File -FilePath "release/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "release/SHA256SUMS.txt"
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-windows-x64
+          path: |
+            release/SentinelFS*.exe
+            release/SHA256SUMS.txt
+          retention-days: 30
